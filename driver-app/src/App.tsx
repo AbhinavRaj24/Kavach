@@ -188,6 +188,8 @@ function Drive({ setup }: { setup: Setup }) {
   const [speed, setSpeed] = useState(0);
   const [warning, setWarning] = useState<WarningMsg>();
   const [crashId, setCrashId] = useState<string>();
+  /** Escalated crash: patrol (and family) were emailed because nobody answered "Are you OK?". */
+  const [help, setHelp] = useState<{ crashId: string; notified: string[] }>();
   const [note, setNote] = useState("");
   const [, force] = useState(0);
   const ws = useRef<WebSocket | undefined>(undefined);
@@ -265,6 +267,10 @@ function Drive({ setup }: { setup: Setup }) {
       } else if (m.type === "crash_check") {
         setCrashId(m.crashId);
         say("are_you_ok", lang, lang === "hi" ? "क्या आप ठीक हैं? ठीक हैं तो बटन दबाएँ।" : "Are you OK? Tap the button if you are.");
+      } else if (m.type === "help_notified") {
+        setCrashId(undefined);
+        setHelp({ crashId: m.crashId, notified: m.notified });
+        say("help_notified", lang, lang === "hi" ? "मदद को सूचना दे दी गई है। हो सके तो गाड़ी में ही रहें।" : "Help has been notified. Stay in your vehicle if it is safe.");
       }
     };
 
@@ -321,7 +327,7 @@ function Drive({ setup }: { setup: Setup }) {
 
   const v = sim.current;
   return (
-    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : colour(warning) }}>
+    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : help ? "#3a1d5a" : colour(warning) }}>
       <div style={{ opacity: 0.6, fontSize: 14 }}>
         {status} · {speed.toFixed(0)} km/h{demo ? ` · demo at km ${(v.chainageM / 1000).toFixed(2)}` : ""}
       </div>
@@ -344,6 +350,22 @@ function Drive({ setup }: { setup: Setup }) {
         >
           I'm OK
         </button>
+      )}
+      {help && (
+        <div style={{ fontSize: 22, maxWidth: 380 }}>
+          <div style={{ fontWeight: 700 }}>Help has been notified</div>
+          <div style={{ fontSize: 16, opacity: 0.85 }}>{help.notified.join(", ")}. Stay in your vehicle if it is safe.</div>
+          <button
+            style={{ ...styles.big, background: "#1d7a32", color: "#fff", marginTop: 12 }}
+            onClick={() => {
+              // A late "I'm OK": ops sends the patrol a follow-up.
+              send({ action: "crash_ok", vehicleId: id.current, crashId: help.crashId });
+              setHelp(undefined);
+            }}
+          >
+            I'm OK now
+          </button>
+        </div>
       )}
       {note && <div style={{ fontSize: 16, opacity: 0.8, maxWidth: 360 }}>{note}</div>}
       {demo && (

@@ -3,6 +3,7 @@
  * - Forwards it to every dashboard connection.
  * - SendToVehicle: delivers the message to that vehicle.
  * - FogWallDetected: becomes a hazard; traffic up to 3 km behind the wall is warned.
+ * - CrashEscalated: tells the crashed vehicle that help has been notified.
  */
 import type { EventBridgeEvent } from "aws-lambda";
 import type { EventDetails, EventType, KohraEvent } from "@kohra/shared";
@@ -21,6 +22,11 @@ export async function handler(event: EventBridgeEvent<EventType, EventDetails[Ev
     case "SendToVehicle":
       tasks.push(toVehicle(kohraEvent.detail.vehicleId, kohraEvent.detail.message));
       break;
+    case "CrashEscalated": {
+      const c = kohraEvent.detail;
+      tasks.push(toVehicle(c.vehicleId, { type: "help_notified", vehicleId: c.vehicleId, crashId: c.crashId, notified: c.notified }));
+      break;
+    }
     case "FogWallDetected": {
       const w = kohraEvent.detail;
       // The edge approaching traffic meets first: the lower chainage for dir +1, the higher for dir -1.

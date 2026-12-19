@@ -145,7 +145,15 @@ export interface FogModeMsg {
   reason: string;
 }
 
-export type ServerToVehicleMsg = WarningMsg | CrashCheckMsg | FogModeMsg;
+/** The driver didn't answer the crash check: patrol (and family) have been emailed. Voice key `help_notified`. */
+export interface HelpNotifiedMsg {
+  type: "help_notified";
+  vehicleId: string;
+  crashId: string;
+  notified: string[];
+}
+
+export type ServerToVehicleMsg = WarningMsg | CrashCheckMsg | FogModeMsg | HelpNotifiedMsg;
 
 /* ------------------------------------------------------------------ */
 /* WebSocket: server -> any client                                     */
