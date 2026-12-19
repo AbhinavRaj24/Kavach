@@ -5,7 +5,8 @@
  *
  * Places test vehicles on the corridor, stops one, and checks who gets warned, at which
  * step, that nothing is announced twice, that the stop clears when the vehicle drives
- * off, that toll-plaza stops are rejected, and that a fog wall warns traffic behind it.
+ * off, that toll-plaza stops are rejected, that a fog wall warns traffic behind it, and that
+ * an unanswered crash check ends with help notified (through the ops crash flow).
  */
 import WebSocket from "ws";
 import { readFileSync } from "node:fs";
@@ -47,6 +48,12 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 const warningsFor = (inbox: ServerMsg[], name: string) => inbox.filter((m): m is WarningMsg => m.type === "warning" && m.vehicleId === id(name));
+/**
+ * Warnings about the lead's stop only. Other hazards can be live nearby: the ops fog-wall
+ * detector may mark a wall from this test's own stop and slowdowns, and the simulator may
+ * have left hazards on the road.
+ */
+const stopWarningsFor = (inbox: ServerMsg[], name: string) => warningsFor(inbox, name).filter((w) => w.hazardId.startsWith(`stop-${id("lead")}-`));
 
 /** Remove hazards and vehicles left by any e2e run, so runs don't see each other. */
 const credentials = fromIni({ profile: process.env.AWS_PROFILE ?? AWS_PROFILE });
@@ -79,15 +86,15 @@ await sleep(1500);
 const p = fromChainage(STOP + 20);
 const t0 = Date.now();
 sim.send({ action: "hardstop", vehicleId: id("lead"), ts: t0, lat: p.lat, lon: p.lon, speedBeforeKmh: 80, peakDecelMs2: 7 });
-for (let i = 0; i < 40 && warningsFor(sim.inbox, "f2").length === 0; i++) await sleep(50);
+for (let i = 0; i < 40 && stopWarningsFor(sim.inbox, "f2").length === 0; i++) await sleep(50);
 const firstArrival = Date.now() - t0;
 await sleep(2500);
-const f1 = warningsFor(sim.inbox, "f1"), f2 = warningsFor(sim.inbox, "f2");
+const f1 = stopWarningsFor(sim.inbox, "f1"), f2 = stopWarningsFor(sim.inbox, "f2");
 check("follower 800 m behind warned at 700 m step", f1[0]?.voiceKey === "stopped_700", f1.map((w) => `${w.voiceKey} ${w.distanceM}m`).join(", "));
 check("follower 1600 m behind warned at 1500 m step", f2[0]?.voiceKey === "stopped_1500", f2.map((w) => w.voiceKey).join(", "));
-check("vehicle 3 km behind not warned", warningsFor(sim.inbox, "far").length === 0);
-check("other carriageway not warned", warningsFor(sim.inbox, "opp").length === 0);
-check("stopped vehicle not warned about itself", warningsFor(sim.inbox, "lead").length === 0);
+check("vehicle 3 km behind not warned", stopWarningsFor(sim.inbox, "far").length === 0);
+check("other carriageway not warned", stopWarningsFor(sim.inbox, "opp").length === 0);
+check("stopped vehicle not warned about itself", stopWarningsFor(sim.inbox, "lead").length === 0);
 check("hard stop -> warning at the follower within 1 s", firstArrival < 1000, `${firstArrival} ms, measured on one clock`);
 const hs = dash.inbox.find((m) => m.type === "event" && m.event.type === "HardStopConfirmed" && m.event.detail.vehicleId === id("lead"));
 check("dashboard got HardStopConfirmed", !!hs);
@@ -99,9 +106,9 @@ batch([fix("lead", STOP + 20, 1, 0), fix("f1", STOP - 400, 1, 50), fix("f2", STO
 await sleep(1500);
 batch([fix("lead", STOP + 20, 1, 0), fix("f1", STOP - 390, 1, 40), fix("f2", STOP - 890, 1, 55), fix("far", STOP - 1790, 1, 80)]);
 await sleep(1500);
-const f1b = warningsFor(sim.inbox, "f1").map((w) => w.voiceKey);
-const f2b = warningsFor(sim.inbox, "f2").map((w) => w.voiceKey);
-const farb = warningsFor(sim.inbox, "far").map((w) => w.voiceKey);
+const f1b = stopWarningsFor(sim.inbox, "f1").map((w) => w.voiceKey);
+const f2b = stopWarningsFor(sim.inbox, "f2").map((w) => w.voiceKey);
+const farb = stopWarningsFor(sim.inbox, "far").map((w) => w.voiceKey);
 check("f1 re-warned at 300 m step, once", JSON.stringify(f1b) === JSON.stringify(["stopped_700", "stopped_300"]), f1b.join(", "));
 check("f2 re-warned at 700 m step, once", JSON.stringify(f2b) === JSON.stringify(["stopped_1500", "stopped_700"]), f2b.join(", "));
 check("far vehicle warned once it comes in range", JSON.stringify(farb) === JSON.stringify(["stopped_1500"]), farb.join(", "));
@@ -109,10 +116,10 @@ check("far vehicle warned once it comes in range", JSON.stringify(farb) === JSON
 // 3. The stopped vehicle drives off: hazard clears, no more warnings
 batch([fix("lead", STOP + 300, 1, 40)]);
 await sleep(2500); // let the 1 s hazard cache expire
-const before = warningsFor(sim.inbox, "f1").length;
+const before = stopWarningsFor(sim.inbox, "f1").length;
 batch([fix("f1", STOP - 150, 1, 40)]);
 await sleep(1500);
-check("no warnings after the stopped vehicle drove off", warningsFor(sim.inbox, "f1").length === before);
+check("no warnings after the stopped vehicle drove off", stopWarningsFor(sim.inbox, "f1").length === before);
 
 // 4. Toll plaza stop is rejected
 const toll = fromChainage(38423);
@@ -182,6 +189,21 @@ sim.send({ action: "braking", vehicleId: id("sl"), ts: Date.now(), lat: sp.lat, 
 await sleep(1500);
 const sf = warningsFor(sim.inbox, "sf");
 check("very hard braking alone is strong", sf[0]?.level === "strong", sf.map((w) => `${w.voiceKey}/${w.level}`).join(", "));
+
+// 7. Crash flow through ops (Step Functions): crash_check, no answer, help_notified after ~20 s
+const C = 88000;
+batch([fix("cr", C, 1, 70)]);
+await sleep(1200);
+const cp = fromChainage(C);
+const tc = Date.now();
+sim.send({ action: "crash", vehicleId: id("cr"), ts: tc, lat: cp.lat, lon: cp.lon, peakG: 6.5 });
+const crashMsg = (type: "crash_check" | "help_notified") => sim.inbox.find((m) => m.type === type && m.vehicleId === id("cr"));
+for (let i = 0; i < 50 && !crashMsg("crash_check"); i++) await sleep(100);
+check("crash -> 'Are you OK?' reaches the vehicle", !!crashMsg("crash_check"), `${Date.now() - tc} ms`);
+for (let i = 0; i < 40 && !crashMsg("help_notified"); i++) await sleep(1000);
+const hn = crashMsg("help_notified");
+check("no answer -> help notified after the 20 s check", !!hn && Date.now() - tc >= 20000, hn && hn.type === "help_notified" ? `${Math.round((Date.now() - tc) / 1000)} s, ${hn.notified.join(", ")}` : "");
+check("dashboard got CrashEscalated", dash.inbox.some((m) => m.type === "event" && m.event.type === "CrashEscalated" && m.event.detail.vehicleId === id("cr")));
 
 sim.ws.close();
 dash.ws.close();

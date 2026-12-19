@@ -156,13 +156,14 @@ async function vehiclesBehind(h: Hazard): Promise<Behind[]> {
     .filter((v) => v.distanceM > 0);
 }
 
-function warning(h: Hazard, vehicleId: string, distanceM: number, first: boolean): WarningMsg {
+function warning(h: Hazard, vehicleId: string, distanceM: number, initial: boolean): WarningMsg {
   const step = warnStepFor(h.hazard, distanceM);
   return {
     type: "warning",
     vehicleId,
-    // hazardId~vehicleId~step~first: lets the ack be matched without another lookup
-    warningId: [h.hazardId, vehicleId, step, first ? 1 : 0].join("~"),
+    // hazardId~vehicleId~step~initial: lets the ack be matched without another lookup.
+    // initial = 1 only for the fan-out when the hazard is created: delivery time counts those alone.
+    warningId: [h.hazardId, vehicleId, step, initial ? 1 : 0].join("~"),
     hazardId: h.hazardId,
     hazard: h.hazard,
     distanceM: Math.round(distanceM / 10) * 10,
@@ -198,13 +199,13 @@ export async function onPositions(states: VehicleState[], connectionId: string):
       const step = warnStepFor(h.hazard, d);
       const last = h.warned?.[v.vehicleId];
       if (last !== undefined && last <= step) continue;
-      work.push(warnIfNewStep(h, v.vehicleId, d, step, last === undefined, connectionId));
+      work.push(warnIfNewStep(h, v.vehicleId, d, step, connectionId));
     }
   }
   await Promise.allSettled(work);
 }
 
-async function warnIfNewStep(h: Hazard, vehicleId: string, distanceM: number, step: number, first: boolean, connectionId: string) {
+async function warnIfNewStep(h: Hazard, vehicleId: string, distanceM: number, step: number, connectionId: string) {
   try {
     await ddb.send(
       new UpdateCommand({
@@ -221,7 +222,8 @@ async function warnIfNewStep(h: Hazard, vehicleId: string, distanceM: number, st
     throw e;
   }
   (h.warned ??= {})[vehicleId] = step;
-  await sendTo(connectionId, warning(h, vehicleId, distanceM, first));
+  // Re-warnings and vehicles that drive into range later: not part of the delivery-time measurement.
+  await sendTo(connectionId, warning(h, vehicleId, distanceM, false));
 }
 
 /** A stopped vehicle that drives off, or a braking vehicle that speeds up again or moves well past the spot. */
