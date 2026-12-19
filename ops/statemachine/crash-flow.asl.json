@@ -1,0 +1,71 @@
+{
+  "Comment": "Kohra Kavach crash flow: ask the driver 'Are you OK?', wait up to 20 s, then notify family and patrol if there is no answer.",
+  "StartAt": "Ask driver: Are you OK?",
+  "States": {
+    "Ask driver: Are you OK?": {
+      "Type": "Task",
+      "Comment": "Lambda records the crash, stores the task token and sends crash_check via SendToVehicle. The flow resumes when the driver taps I'm OK, or times out after 20 s.",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${AskDriverFunctionArn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "executionArn.$": "$$.Execution.Id",
+          "crash.$": "$.detail"
+        }
+      },
+      "TimeoutSeconds": 20,
+      "ResultPath": "$.driver",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.Timeout"], "ResultPath": "$.error", "Next": "No answer: notify family and patrol" },
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "No answer: notify family and patrol" }
+      ],
+      "Next": "Driver is OK"
+    },
+    "Driver is OK": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordStepFunctionArn}",
+        "Payload": {
+          "crashId.$": "$.detail.crashId",
+          "step": "driver_ok",
+          "status": "resolved_driver_ok"
+        }
+      },
+      "ResultPath": null,
+      "End": true
+    },
+    "No answer: notify family and patrol": {
+      "Type": "Task",
+      "Comment": "Fail-safe: also runs if asking the driver failed for any reason.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EscalateFunctionArn}",
+        "Payload": {
+          "crash.$": "$.detail",
+          "reason.$": "$.error.Error"
+        }
+      },
+      "ResultSelector": { "notified.$": "$.Payload.notified" },
+      "ResultPath": "$.escalation",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "End": true
+    }
+  }
+}
