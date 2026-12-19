@@ -91,7 +91,11 @@ interface Setup {
   kmh: number;
   dir: Dir;
   lang: Lang;
+  /** Family contact for the crash flow: emailed if the driver doesn't answer "Are you OK?". */
+  emergencyEmail: string;
 }
+
+const EMAIL_KEY = "kohra-emergency-email";
 
 export function App() {
   const [setup, setSetup] = useState<Setup>({
@@ -100,6 +104,7 @@ export function App() {
     kmh: Number(params.get("kmh") ?? 70),
     dir: params.get("dir") === "-1" ? -1 : 1,
     lang: params.get("lang") === "en" ? "en" : "hi",
+    emergencyEmail: localStorage.getItem(EMAIL_KEY) ?? "",
   });
   const [started, setStarted] = useState(false);
 
@@ -109,6 +114,8 @@ export function App() {
     await DME.requestPermission?.().catch(() => undefined);
     audio.src = "data:audio/mp3;base64,";
     audio.play().catch(() => undefined);
+    if (setup.emergencyEmail) localStorage.setItem(EMAIL_KEY, setup.emergencyEmail.trim());
+    else localStorage.removeItem(EMAIL_KEY);
     say("fog_mode_on", setup.lang, setup.lang === "hi" ? "कोहरा कवच चालू" : "Kohra Kavach is on");
     setStarted(true);
   }
@@ -156,6 +163,18 @@ function SetupScreen({ setup, onChange, onStart }: { setup: Setup; onChange: (s:
           </label>
         </div>
       )}
+      <label style={{ fontSize: 16, display: "flex", flexDirection: "column", gap: 6, alignItems: "center" }}>
+        Family email for crash alerts (optional)
+        <input
+          style={{ ...styles.input, width: 260 }}
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          placeholder="family@example.com"
+          value={setup.emergencyEmail}
+          onChange={(e) => set({ emergencyEmail: e.target.value })}
+        />
+      </label>
       <button style={styles.big} onClick={onStart}>
         Start drive
       </button>
@@ -164,7 +183,7 @@ function SetupScreen({ setup, onChange, onStart }: { setup: Setup; onChange: (s:
 }
 
 function Drive({ setup }: { setup: Setup }) {
-  const { lang, demo } = setup;
+  const { lang, demo, emergencyEmail } = setup;
   const [status, setStatus] = useState("connecting");
   const [speed, setSpeed] = useState(0);
   const [warning, setWarning] = useState<WarningMsg>();
@@ -223,7 +242,7 @@ function Drive({ setup }: { setup: Setup }) {
     ws.current = sock;
     sock.onopen = () => {
       setStatus("connected");
-      send({ action: "join", role: "vehicle", vehicleId: id.current, kind: "car", lang });
+      send({ action: "join", role: "vehicle", vehicleId: id.current, kind: "car", lang, ...(emergencyEmail.trim() ? { emergencyEmail: emergencyEmail.trim() } : {}) });
     };
     sock.onclose = () => setStatus("disconnected");
     sock.onmessage = (e) => {
