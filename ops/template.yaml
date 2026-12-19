@@ -1,22 +1,48 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Kohra Kavach ops (Part B) - fog walls, crash flow, incidents, dashboard sign-in
+Description: >
+  Kohra Kavach Part B (kohra-ops): incidents table, fog-wall detector,
+  crash escalation flow (Step Functions), patrol alerts, dashboard sign-in
+  (Cognito) and dashboard map key (Amazon Location Service).
+  Deploy after kohra-core, which creates the kohra-bus event bus.
 
-# Deploy kohra-core first: it creates the kohra-bus event bus.
+Parameters:
+  EventBusName:
+    Type: String
+    Default: kohra-bus
+    Description: Custom event bus created by kohra-core. Use kohra-bus-dev (dev/bus-dev.yaml) to test before core is deployed.
+  PatrolEmail:
+    Type: String
+    Description: Email address that receives patrol crash alerts (confirm the SNS subscription email after deploy).
+    AllowedPattern: ".+@.+"
+  AlertsFromEmail:
+    Type: String
+    Default: ""
+    Description: Verified SES sender for family crash emails. Leave empty to skip family emails.
+  MapAllowedReferers:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated website patterns allowed to use the map key, for example https://main.d123.amplifyapp.com/*,http://localhost:5173/*
+
+Conditions:
+  HasReferers: !Not [!Equals [!Ref MapAllowedReferers, ""]]
 
 Globals:
   Function:
     Runtime: nodejs22.x
     Architectures: [arm64]
-    Handler: index.handler
     MemorySize: 256
     Timeout: 10
     LoggingConfig:
       LogFormat: JSON
-    Tags:
-      project: kohra-kavach
+    Environment:
+      Variables:
+        EVENT_BUS_NAME: !Ref EventBusName
+        INCIDENTS_TABLE: !Ref IncidentsTable
+        NODE_OPTIONS: --enable-source-maps
 
 Resources:
+  # ---------- Data ----------
   IncidentsTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -24,43 +50,258 @@ Resources:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - { AttributeName: incidentId, AttributeType: S }
+        - { AttributeName: gsiPk, AttributeType: S }
+        - { AttributeName: ts, AttributeType: N }
       KeySchema:
         - { AttributeName: incidentId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byType
+          KeySchema:
+            - { AttributeName: gsiPk, KeyType: HASH }
+            - { AttributeName: ts, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
-  FogWallFunction:
+  # ---------- Fog-wall detector ----------
+  FogWallDetectorFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: kohra-ops-fog-wall
-      CodeUri: dist/fog-wall/
+      FunctionName: kohra-ops-fogwall-detector
+      Description: Detects fog walls from SharpSlowdown and HardStopConfirmed events
+      CodeUri: ./
+      Handler: handler.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
-        - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+        - EventBridgePutEventsPolicy: { EventBusName: !Ref EventBusName }
       Events:
         Slowdowns:
           Type: EventBridgeRule
           Properties:
-            EventBusName: kohra-bus
+            EventBusName: !Ref EventBusName
             Pattern:
               source: [kohra.core]
               detail-type: [SharpSlowdown, HardStopConfirmed]
+            RetryPolicy:
+              MaximumRetryAttempts: 2
+              MaximumEventAgeInSeconds: 120
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Target: es2022
+        Sourcemap: true
+        EntryPoints: [src/fogwall/handler.ts]
+        External: ["@aws-sdk/*"]
 
-  CrashNotifyFunction:
+  # ---------- Crash flow ----------
+  PatrolTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: kohra-patrol-alerts
+      DisplayName: Kohra Kavach Patrol
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref PatrolEmail
+
+  AskDriverFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: kohra-ops-crash-notify
-      CodeUri: dist/crash-notify/
+      FunctionName: kohra-ops-crash-ask-driver
+      Description: Records a suspected crash and sends the Are-you-OK check
+      CodeUri: ./
+      Handler: ask-driver.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
-        - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+        - EventBridgePutEventsPolicy: { EventBusName: !Ref EventBusName }
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Target: es2022
+        Sourcemap: true
+        EntryPoints: [src/crash/ask-driver.ts]
+        External: ["@aws-sdk/*"]
+
+  RecordStepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ops-crash-record-step
+      Description: Records a crash-flow step in kohra-incidents
+      CodeUri: ./
+      Handler: record-step.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Target: es2022
+        Sourcemap: true
+        EntryPoints: [src/crash/record-step.ts]
+        External: ["@aws-sdk/*"]
+
+  EscalateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ops-crash-escalate
+      Description: Notifies patrol and family, emits CrashEscalated
+      CodeUri: ./
+      Handler: escalate.handler
+      Environment:
+        Variables:
+          PATROL_TOPIC_ARN: !Ref PatrolTopic
+          ALERTS_FROM_EMAIL: !Ref AlertsFromEmail
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
+        - EventBridgePutEventsPolicy: { EventBusName: !Ref EventBusName }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt PatrolTopic.TopicName }
+        - Statement:
+            - Effect: Allow
+              Action: [ses:SendEmail]
+              Resource: "*"
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Target: es2022
+        Sourcemap: true
+        EntryPoints: [src/crash/escalate.ts]
+        External: ["@aws-sdk/*"]
+
+  CrashFlowStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: kohra-crash-flow
+      Type: STANDARD
+      DefinitionUri: statemachine/crash-flow.asl.json
+      DefinitionSubstitutions:
+        AskDriverFunctionArn: !GetAtt AskDriverFunction.Arn
+        RecordStepFunctionArn: !GetAtt RecordStepFunction.Arn
+        EscalateFunctionArn: !GetAtt EscalateFunction.Arn
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref AskDriverFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref RecordStepFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref EscalateFunction }
       Events:
-        Crashes:
+        CrashSuspected:
           Type: EventBridgeRule
           Properties:
-            EventBusName: kohra-bus
+            EventBusName: !Ref EventBusName
             Pattern:
               source: [kohra.core]
               detail-type: [CrashSuspected]
 
-  # TODO(B): Step Functions state machine for the crash flow, SNS topic(s),
-  #          Cognito user pool + client for the dashboard (write their ids to SSM:
-  #          /kohra/dashboard/userPoolId and /kohra/dashboard/userPoolClientId).
+  DriverRespondedFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ops-crash-driver-responded
+      Description: Resumes the crash flow when the driver taps I'm OK
+      CodeUri: ./
+      Handler: driver-responded.handler
+      Environment:
+        Variables:
+          PATROL_TOPIC_ARN: !Ref PatrolTopic
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt PatrolTopic.TopicName }
+        - Statement:
+            - Effect: Allow
+              Action: [states:SendTaskSuccess, states:SendTaskFailure]
+              Resource: "*"
+      Events:
+        DriverResponded:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref EventBusName
+            Pattern:
+              source: [kohra.core]
+              detail-type: [CrashDriverResponded]
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Target: es2022
+        Sourcemap: true
+        EntryPoints: [src/crash/driver-responded.ts]
+        External: ["@aws-sdk/*"]
+
+  # ---------- Dashboard sign-in ----------
+  DashboardUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: kohra-dashboard-users
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireUppercase: false
+          RequireSymbols: false
+
+  DashboardUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: kohra-dashboard-web
+      UserPoolId: !Ref DashboardUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+
+  # ---------- Dashboard map (Amazon Location Service, Maps v2) ----------
+  DashboardMapKey:
+    Type: AWS::Location::APIKey
+    Properties:
+      KeyName: kohra-dashboard-map
+      Description: Map tiles for the Kohra Kavach ops dashboard
+      NoExpiry: true
+      Restrictions:
+        AllowActions: ["geo-maps:*"]
+        AllowResources:
+          - !Sub arn:aws:geo-maps:${AWS::Region}::provider/default
+        AllowReferers: !If
+          - HasReferers
+          - !Split [",", !Ref MapAllowedReferers]
+          - !Ref AWS::NoValue
+
+  # ---------- Outputs for other parts and the dashboard build (team convention: /kohra/...) ----------
+  SsmIncidentsTable:
+    Type: AWS::SSM::Parameter
+    Properties: { Name: /kohra/ops/incidentsTable, Type: String, Value: !Ref IncidentsTable }
+  SsmUserPoolId:
+    Type: AWS::SSM::Parameter
+    Properties: { Name: /kohra/ops/userPoolId, Type: String, Value: !Ref DashboardUserPool }
+  SsmUserPoolClientId:
+    Type: AWS::SSM::Parameter
+    Properties: { Name: /kohra/ops/userPoolClientId, Type: String, Value: !Ref DashboardUserPoolClient }
+  SsmMapKeyName:
+    Type: AWS::SSM::Parameter
+    Properties: { Name: /kohra/ops/mapKeyName, Type: String, Value: kohra-dashboard-map }
+  SsmCrashFlowArn:
+    Type: AWS::SSM::Parameter
+    Properties: { Name: /kohra/ops/crashFlowArn, Type: String, Value: !Ref CrashFlowStateMachine }
+
+Outputs:
+  IncidentsTableName:
+    Value: !Ref IncidentsTable
+  UserPoolId:
+    Value: !Ref DashboardUserPool
+  UserPoolClientId:
+    Value: !Ref DashboardUserPoolClient
+  MapKeyName:
+    Value: kohra-dashboard-map
+    Description: Get the key value with  aws location describe-key --key-name kohra-dashboard-map --query Key --output text
+  CrashFlowArn:
+    Value: !Ref CrashFlowStateMachine
+  PatrolTopicArn:
+    Value: !Ref PatrolTopic

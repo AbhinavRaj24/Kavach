@@ -25,3 +25,6 @@ samconfig.local.toml
 .vscode/
 .idea/
 .DS_Store
+
+# Teammate hand-offs (zips and extracted copies)
+/teammates_files/
