@@ -1,6 +1,6 @@
 /**
  * The one WebSocket handler: $connect, $disconnect and $default (dispatches on `action`).
- * Warning engine (who is behind, distance steps) is the next Part A task: see TODO(A) below.
+ * Warning logic lives in ../../lib/engine.ts.
  */
 import type { APIGatewayProxyWebsocketEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { DeleteCommand, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
@@ -8,10 +8,12 @@ import { RULES, TABLES, type ClientMsg, type Dir, type PositionFix, type ServerM
 import { dirFromHeading, dirFromMovement, nearTollPlaza, toChainage } from "@kohra/shared/corridor";
 import { ddb, emit, ttlIn } from "../../lib/aws";
 import { sendTo, toDashboards, type ConnectionItem } from "../../lib/clients";
+import { createHazard, duplicateNear, onAck, onPositions } from "../../lib/engine";
 
 const ok: APIGatewayProxyResultV2 = { statusCode: 200 };
 
 export async function handler(event: APIGatewayProxyWebsocketEventV2): Promise<APIGatewayProxyResultV2> {
+  const receivedAt = Date.now();
   const { connectionId, routeKey } = event.requestContext;
 
   if (routeKey === "$connect") {
@@ -57,45 +59,54 @@ export async function handler(event: APIGatewayProxyWebsocketEventV2): Promise<A
 
     case "pos": {
       const state = await savePosition(msg, connectionId, false);
-      if (state) await toDashboards({ type: "positions", ts: Date.now(), vehicles: [state] });
-      // TODO(A): check active hazards ahead of this vehicle and send the next distance-step warning.
+      if (state) await Promise.all([onPositions([state], connectionId), toDashboards({ type: "positions", ts: Date.now(), vehicles: [state] })]);
       break;
     }
 
     case "pos_batch": {
       const states = (await Promise.all(msg.items.map((f) => savePosition(f, connectionId, true)))).filter((s): s is VehicleState => !!s);
-      if (states.length) await toDashboards({ type: "positions", ts: Date.now(), vehicles: states });
-      // TODO(A): hazard checks for simulated vehicles.
+      if (states.length) await Promise.all([onPositions(states, connectionId), toDashboards({ type: "positions", ts: Date.now(), vehicles: states })]);
       break;
     }
 
     case "hardstop": {
       const { chainageM, offsetM } = toChainage(msg.lat, msg.lon);
-      if (offsetM > RULES.maxOffsetM || nearTollPlaza(chainageM, RULES.tollExclusionM) || msg.speedBeforeKmh < RULES.hardStopMinSpeedKmh) {
-        console.log("hardstop rejected", { vehicleId: msg.vehicleId, chainageM, offsetM, speedBeforeKmh: msg.speedBeforeKmh });
+      const reason =
+        offsetM > RULES.maxOffsetM ? "off corridor" :
+        nearTollPlaza(chainageM, RULES.tollExclusionM) ? "near toll plaza" :
+        msg.speedBeforeKmh < RULES.hardStopMinSpeedKmh ? "too slow before stop" :
+        (await duplicateNear(msg.vehicleId, "stopped_vehicle", chainageM)) ? "duplicate" : undefined;
+      if (reason) {
+        console.log(JSON.stringify({ msg: "hardstop rejected", reason, vehicleId: msg.vehicleId, chainageM: Math.round(chainageM), offsetM: Math.round(offsetM) }));
         break;
       }
       const dir = await knownDir(msg.vehicleId);
-      const hazardId = `hz-${msg.vehicleId}-${msg.ts}`;
-      // TODO(A): store the hazard in kohra-hazards and fan warnings out to vehicles behind it.
+      const hazardId = `stop-${msg.vehicleId}-${msg.ts}`;
+      // Warn first, announce second: the fan-out is the latency-critical path.
+      await createHazard({ hazardId, hazard: "stopped_vehicle", dir, chainageM, lat: msg.lat, lon: msg.lon, vehicleId: msg.vehicleId, sourceTs: msg.ts, receivedAt });
       await emit("HardStopConfirmed", { hazardId, vehicleId: msg.vehicleId, ts: msg.ts, lat: msg.lat, lon: msg.lon, chainageM, dir, speedBeforeKmh: msg.speedBeforeKmh });
       break;
     }
 
     case "crash": {
       if (msg.peakG < RULES.crashPeakG) break;
-      const { chainageM } = toChainage(msg.lat, msg.lon);
-      const v = await ddb.send(new GetCommand({ TableName: TABLES.vehicles, Key: { vehicleId: msg.vehicleId } }));
+      const { chainageM, offsetM } = toChainage(msg.lat, msg.lon);
+      const v = (await ddb.send(new GetCommand({ TableName: TABLES.vehicles, Key: { vehicleId: msg.vehicleId } }))).Item;
+      const dir = (v?.dir as Dir | undefined) ?? 1;
+      const crashId = `crash-${msg.vehicleId}-${msg.ts}`;
+      if (offsetM <= RULES.maxOffsetM) {
+        await createHazard({ hazardId: crashId, hazard: "crash", dir, chainageM, lat: msg.lat, lon: msg.lon, vehicleId: msg.vehicleId, sourceTs: msg.ts, receivedAt });
+      }
       await emit("CrashSuspected", {
-        crashId: `cr-${msg.vehicleId}-${msg.ts}`,
+        crashId,
         vehicleId: msg.vehicleId,
         ts: msg.ts,
         lat: msg.lat,
         lon: msg.lon,
         chainageM,
-        dir: (v.Item?.dir as Dir | undefined) ?? 1,
+        dir,
         peakG: msg.peakG,
-        emergencyEmail: (v.Item?.emergencyEmail as string | null | undefined) ?? undefined,
+        emergencyEmail: (v?.emergencyEmail as string | null | undefined) ?? undefined,
       });
       break;
     }
@@ -105,8 +116,7 @@ export async function handler(event: APIGatewayProxyWebsocketEventV2): Promise<A
       break;
 
     case "ack":
-      // TODO(A): record delivery latency (receivedTs - sourceTs) per hazard, emit WarningsSent.
-      console.log("ack", msg);
+      await onAck(msg.warningId, receivedAt);
       break;
 
     default:
@@ -124,7 +134,15 @@ async function knownDir(vehicleId: string): Promise<Dir> {
   return (v.Item?.dir as Dir | undefined) ?? 1;
 }
 
-/** Store a position fix. Returns the vehicle state, or undefined if it is off the corridor. */
+/** Window over which a speed drop counts as one sharp slowdown. */
+const SLOWDOWN_WINDOW_MS = 8000;
+/** Don't report the same vehicle slowing down more often than this. */
+const SLOWDOWN_COOLDOWN_MS = 30_000;
+
+/**
+ * Store a position fix, and emit SharpSlowdown when the vehicle's speed has dropped by
+ * RULES.sharpSlowdownDropKmh within the last few seconds. Returns undefined if off the corridor.
+ */
 async function savePosition(f: PositionFix, connectionId: string, sim: boolean): Promise<VehicleState | undefined> {
   const { chainageM, offsetM } = toChainage(f.lat, f.lon);
   if (offsetM > RULES.maxOffsetM) return undefined;
@@ -147,11 +165,27 @@ async function savePosition(f: PositionFix, connectionId: string, sim: boolean):
     speedKmh: f.speedKmh,
     ts: f.ts,
   };
+
+  // Recent peak speed, for slowdown detection.
+  let peakKmh = (prev?.peakKmh as number | undefined) ?? f.speedKmh;
+  let peakTs = (prev?.peakTs as number | undefined) ?? f.ts;
+  if (f.speedKmh >= peakKmh || f.ts - peakTs > SLOWDOWN_WINDOW_MS) {
+    peakKmh = f.speedKmh;
+    peakTs = f.ts;
+  }
+  let lastSlowdownTs = prev?.lastSlowdownTs as number | undefined;
+  const slowed = peakKmh - f.speedKmh >= RULES.sharpSlowdownDropKmh && (!lastSlowdownTs || f.ts - lastSlowdownTs > SLOWDOWN_COOLDOWN_MS);
+  if (slowed) lastSlowdownTs = f.ts;
+
   await ddb.send(
     new PutCommand({
       TableName: TABLES.vehicles,
-      Item: { ...prev, ...state, connectionId, prevSpeedKmh: prev?.speedKmh, prevTs: prev?.ts, ttl: ttlIn(1800) },
+      Item: { ...prev, ...state, connectionId, peakKmh, peakTs, lastSlowdownTs, ttl: ttlIn(1800) },
     }),
   );
+
+  if (slowed && !nearTollPlaza(chainageM, RULES.tollExclusionM)) {
+    await emit("SharpSlowdown", { vehicleId: f.vehicleId, ts: f.ts, lat: f.lat, lon: f.lon, chainageM: state.chainageM, dir, fromKmh: Math.round(peakKmh), toKmh: Math.round(f.speedKmh) });
+  }
   return state;
 }

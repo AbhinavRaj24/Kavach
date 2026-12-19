@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./corridor": "./src/corridor/index.ts",
     "./traffic": "./src/sim/traffic.ts",
-    "./samples": "./src/mock/samples.ts"
+    "./samples": "./src/mock/samples.ts",
+    "./detect": "./src/detect.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

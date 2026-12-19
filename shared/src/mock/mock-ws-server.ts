@@ -26,7 +26,7 @@ const send = (c: Client, m: ServerMsg) => c.ws.readyState === c.ws.OPEN && c.ws.
 const toDashboards = (m: ServerMsg) => clients.forEach((c) => c.role === "dashboard" && send(c, m));
 
 const vehicles: SimVehicle[] = [
-  ...makeVehicles({ count: 14, dir: 1, startChainageM: 63000, spacingM: 220 }),
+  ...makeVehicles({ count: 14, dir: 1, startChainageM: 63000, spacingM: 60 }),
   ...makeVehicles({ count: 10, dir: -1, startChainageM: 58000, spacingM: 260, seed: 3 }),
 ];
 const lead = vehicles[0]!;
@@ -102,7 +102,7 @@ setInterval(() => {
   t = (t + 1) % SCENARIO_S;
   if (t === 10) lead.stopping = true;
   if (t === 0) {
-    vehicles.splice(0, vehicles.length, ...makeVehicles({ count: 14, dir: 1, startChainageM: 63000, spacingM: 220 }), ...makeVehicles({ count: 10, dir: -1, startChainageM: 58000, spacingM: 260, seed: 3 }));
+    vehicles.splice(0, vehicles.length, ...makeVehicles({ count: 14, dir: 1, startChainageM: 63000, spacingM: 60 }), ...makeVehicles({ count: 10, dir: -1, startChainageM: 58000, spacingM: 260, seed: 3 }));
   }
   for (const [at, type, opts] of script) if (at === t) toDashboards({ type: "event", event: sampleEvent(type, opts()) });
 }, 1000);

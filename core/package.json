@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node ../scripts/build-lambdas.mjs",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "e2e": "tsx scripts/e2e.ts"
   }
 }

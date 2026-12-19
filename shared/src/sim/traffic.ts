@@ -18,6 +18,10 @@ export interface SimVehicle {
   crashed: boolean;
   /** a warning told this vehicle to slow down for something this far ahead (chainage) */
   warnedHazardChainageM?: number;
+  /** seconds since the driver first saw the vehicle ahead (fog); braking starts after reactionS */
+  seenForS?: number;
+  /** seconds since the driver heard a warning; braking starts after reactionS */
+  warnedForS?: number;
 }
 
 export interface TrafficOptions {
@@ -27,7 +31,7 @@ export interface TrafficOptions {
   reactionS: number;
 }
 
-const BRAKE_MS2 = 6; // firm braking
+const BRAKE_MS2 = 6; // hard braking on a damp road
 const ACCEL_MS2 = 1.2;
 const MIN_GAP_M = 6;
 
@@ -62,18 +66,28 @@ export function step(vehicles: SimVehicle[], dtS: number, opts: TrafficOptions):
 
     if (v.stopping) target = 0;
 
-    // Seen hazard: the vehicle ahead, if within visibility. Reaction time eats into the gap.
+    // Seen hazard: only once the vehicle ahead is inside the fog's visibility, and only
+    // after the driver's reaction time has passed. Until then they keep their speed.
     if (ahead && ahead.gapM <= opts.visibilityM) {
-      const usable = ahead.gapM - v0 * opts.reactionS - MIN_GAP_M;
-      const safe = Math.sqrt(Math.max(0, (ahead.v.speedKmh / 3.6) ** 2 + 2 * BRAKE_MS2 * Math.max(0, usable)));
-      target = Math.min(target, safe);
+      v.seenForS = (v.seenForS ?? 0) + dtS;
+      if (v.seenForS >= opts.reactionS) {
+        const safe = Math.sqrt(Math.max(0, (ahead.v.speedKmh / 3.6) ** 2 + 2 * BRAKE_MS2 * Math.max(0, ahead.gapM - MIN_GAP_M)));
+        target = Math.min(target, safe);
+      }
+    } else {
+      v.seenForS = undefined;
     }
 
-    // Warned hazard: slow down early so we can stop before it.
+    // Warned hazard: after the same reaction time, slow down early enough to stop before it.
     if (v.warnedHazardChainageM !== undefined) {
+      v.warnedForS = (v.warnedForS ?? 0) + dtS;
       const dist = (v.warnedHazardChainageM - v.chainageM) * v.dir - MIN_GAP_M * 3;
-      if (dist < -50) v.warnedHazardChainageM = undefined;
-      else target = Math.min(target, Math.sqrt(2 * (BRAKE_MS2 * 0.5) * Math.max(0, dist)));
+      if (dist < -50) {
+        v.warnedHazardChainageM = undefined;
+        v.warnedForS = undefined;
+      } else if (v.warnedForS >= opts.reactionS) {
+        target = Math.min(target, Math.sqrt(2 * (BRAKE_MS2 * 0.5) * Math.max(0, dist)));
+      }
     }
 
     const a = target < v0 ? -BRAKE_MS2 : ACCEL_MS2;

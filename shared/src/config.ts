@@ -76,9 +76,19 @@ export const VOICE_KEYS: string[] = [
   "help_notified",
 ];
 
-/** The voice key for a hazard at a distance: the smallest step that is >= distance. */
-export function voiceKeyFor(hazard: keyof typeof WARN_STEPS_M, distanceM: number): string {
-  const steps = [...WARN_STEPS_M[hazard]].sort((a, b) => a - b);
-  const step = steps.find((s) => distanceM <= s) ?? steps[steps.length - 1]!;
-  return `${VOICE_PREFIX[hazard]}_${step}`;
+/**
+ * The step to announce at a distance: the largest step <= distance (clamped to the smallest).
+ * It always errs on the side of "closer than you think".
+ */
+export function warnStepFor(hazard: keyof typeof WARN_STEPS_M, distanceM: number): number {
+  const steps = [...WARN_STEPS_M[hazard]].sort((a, b) => b - a);
+  return steps.find((s) => s <= distanceM) ?? steps[steps.length - 1]!;
 }
+
+/** The voice key for a hazard at a distance, e.g. "stopped_500". */
+export function voiceKeyFor(hazard: keyof typeof WARN_STEPS_M, distanceM: number): string {
+  return `${VOICE_PREFIX[hazard]}_${warnStepFor(hazard, distanceM)}`;
+}
+
+/** How long each kind of hazard stays active, in seconds, unless cleared sooner. */
+export const HAZARD_TTL_S = { stopped_vehicle: 15 * 60, crash: 30 * 60, fog_wall: 10 * 60 } as const;
