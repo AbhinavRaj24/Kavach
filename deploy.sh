@@ -53,8 +53,12 @@ deploy_stack() {
 }
 
 # Amplify Hosting, manual deployment (no Git connection needed).
+# New AWS accounts may be held to one Amplify app, so every frontend is a branch of the
+# same app: driver-app on "main" (https://main.<id>.amplifyapp.com), the others on a branch
+# named after them (https://dashboard.<id>.amplifyapp.com).
 deploy_web() {
-  local app="$1" name="kohra-$1" branch="main"
+  local app="$1" name="kohra-driver-app" branch="main"
+  [ "$app" = "driver-app" ] || branch="$app"
   echo "==> pointing $app at the deployed backend"
   ./scripts/pull-env.sh >/dev/null
   echo "==> building $app"

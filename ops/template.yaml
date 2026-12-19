@@ -228,6 +228,8 @@ Resources:
       KeyName: kohra-dashboard-map
       Description: Map tiles for the Kohra Kavach ops dashboard
       NoExpiry: true
+      # Lets referer changes through on a key that was used recently (otherwise the update fails).
+      ForceUpdate: true
       Restrictions:
         AllowActions: ["geo-maps:*"]
         AllowResources:
