@@ -53,7 +53,22 @@ Requires the AWS CLI and SAM CLI, and an AWS profile named `kohra` (region `ap-s
 ./deploy.sh ops
 ./deploy.sh ai
 ./scripts/pull-env.sh
+./deploy.sh driver-app   # Amplify Hosting (HTTPS, needed for phone sensors); also simulator, dashboard
 ```
+
+## Testing on phones
+
+Open the driver app on each phone and choose **Demo vehicle**: the phone becomes a virtual vehicle on the expressway, at the km and speed you pick, reacting to warnings like a real driver. Put one phone ahead of the others and tap **Brake hard**. Shortcut: `?demo&km=61.5&kmh=70&lang=en`.
+
+## How a warning is triggered
+
+Detection runs on the phone, from GPS speed (about one fix per second). The raw accelerometer is used only for crashes: in published smartphone studies it is a poor braking signal because phones move in hands, pockets and holders.
+
+1. **Braking ahead** (soft): speed falls by 4.5 m/s² or more (about 0.46 g) from 50 km/h or more. Vehicles up to 300 m behind are warned. It becomes **strong** when the braking is 6 m/s² or harder, or when a second vehicle brakes hard nearby.
+2. **Vehicle stopped**: from 40 km/h or more to a stop, held for two GPS fixes. Vehicles up to 2 km behind are warned, again at each distance step as they close in. A braking warning is upgraded to this when the vehicle stops.
+3. **Crash**: an impact over 4 g is reported at once.
+
+Stops and braking near toll plazas are ignored. Fog walls detected by the ops service warn traffic up to 3 km back.
 
 To test a listener on the bus: `npm run mock:events -- HardStopConfirmed`.
 

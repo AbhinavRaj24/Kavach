@@ -10,7 +10,9 @@
 export type Dir = 1 | -1;
 export type VehicleKind = "car" | "truck" | "bus" | "bike";
 export type Lang = "hi" | "en";
-export type HazardKind = "stopped_vehicle" | "fog_wall" | "crash";
+/** hard_braking = stage 1 "braking ahead"; stopped_vehicle = stage 2 */
+export type HazardKind = "stopped_vehicle" | "fog_wall" | "crash" | "hard_braking";
+export type WarnLevel = "soft" | "strong";
 export type FogRisk = "low" | "dense" | "very_dense";
 
 /* ------------------------------------------------------------------ */
@@ -58,6 +60,18 @@ export interface HardStopMsg {
   peakDecelMs2: number;
 }
 
+/** Stage 1: the phone saw a big drop in GPS speed. */
+export interface BrakingMsg {
+  action: "braking";
+  vehicleId: string;
+  ts: number;
+  lat: number;
+  lon: number;
+  speedBeforeKmh: number;
+  speedNowKmh: number;
+  decelMs2: number;
+}
+
 export interface CrashMsg {
   action: "crash";
   vehicleId: string;
@@ -90,6 +104,7 @@ export type ClientMsg =
   | PosMsg
   | PosBatchMsg
   | HardStopMsg
+  | BrakingMsg
   | CrashMsg
   | CrashOkMsg
   | AckMsg
@@ -107,6 +122,8 @@ export interface WarningMsg {
   hazard: HazardKind;
   distanceM: number;
   suggestedKmh?: number;
+  /** hard_braking only: "strong" when the braking was very hard or a second vehicle braked nearby */
+  level?: WarnLevel;
   /** key into the voice pack, e.g. "stopped_500" */
   voiceKey: string;
   /** when the hazard was detected (on the source phone) */
@@ -204,6 +221,18 @@ export interface EventDetails {
     dir: Dir;
     speedBeforeKmh: number;
   };
+  /** source: kohra.core. Stage 1 "braking ahead"; upgraded to HardStopConfirmed if the vehicle stops. */
+  HardBraking: {
+    hazardId: string;
+    vehicleId: string;
+    ts: number;
+    lat: number;
+    lon: number;
+    chainageM: number;
+    dir: Dir;
+    decelMs2: number;
+    level: WarnLevel;
+  };
   /** source: kohra.core */
   SharpSlowdown: {
     vehicleId: string;
@@ -282,6 +311,7 @@ export type EventType = keyof EventDetails;
 
 export const EVENT_SOURCE: Record<EventType, "kohra.core" | "kohra.ops" | "kohra.ai" | "kohra.ops|kohra.ai"> = {
   HardStopConfirmed: "kohra.core",
+  HardBraking: "kohra.core",
   SharpSlowdown: "kohra.core",
   WarningsSent: "kohra.core",
   CrashSuspected: "kohra.core",

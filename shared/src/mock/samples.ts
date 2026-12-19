@@ -17,6 +17,7 @@ export function sampleDetail<K extends EventType>(type: K, o: { chainageM?: numb
   const ts = Date.now();
   const d: { [T in EventType]: () => EventDetails[T] } = {
     HardStopConfirmed: () => ({ hazardId: id("hz"), vehicleId, ts, ...at(chainageM), dir, speedBeforeKmh: 78 }),
+    HardBraking: () => ({ hazardId: id("brake"), vehicleId, ts, ...at(chainageM), dir, decelMs2: 5.2, level: "soft" }),
     SharpSlowdown: () => ({ vehicleId, ts, ...at(chainageM), dir, fromKmh: 82, toKmh: 35 }),
     WarningsSent: () => ({ hazardId: id("hz"), recipients: 6, p50LatencyMs: 410, maxLatencyMs: 870 }),
     CrashSuspected: () => ({ crashId: id("cr"), vehicleId, ts, ...at(chainageM), dir, peakG: 6.2, emergencyEmail: "family@example.com" }),

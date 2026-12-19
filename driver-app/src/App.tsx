@@ -1,19 +1,31 @@
 /**
- * Driver app (Part A). Voice only while moving: the screen shows one big number, nothing to read or tap.
+ * Driver app (Part A). Voice only while moving: one big number on screen, nothing to read or tap.
  *
- * - The phone detects its own hard stop (GPS speed) and crash (accelerometer) and reports it.
- * - Warnings from the vehicles ahead are spoken: voice pack clips from Polly when present
- *   (shared/voice, served at /hi/... and /en/...), the browser's own speech otherwise.
+ * Two modes:
+ * - Real GPS: the phone's own position and speed.
+ * - Demo: the phone is a virtual vehicle on the Yamuna Expressway (choose km and speed), driven
+ *   by the same traffic model as the simulator. "Brake hard" makes it the stopping vehicle.
+ *   This is how phones on a table stand in for vehicles on a highway.
+ *   Shortcut: ?demo&km=61.5&kmh=70&lang=en
+ *
+ * Detection is on the phone, from GPS-rate speed samples (see @kohra/shared/detect):
+ * stage 1 "braking ahead", stage 2 "vehicle stopped". The accelerometer is used only for crashes.
  */
 import { useEffect, useRef, useState } from "react";
-import { MOCK_WS_URL, type ClientMsg, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
-import { CrashDetector, HardStopDetector } from "@kohra/shared/detect";
+import { MOCK_WS_URL, type ClientMsg, type Dir, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
+import { corridor, fromChainage, haversineM } from "@kohra/shared/corridor";
+import { CrashDetector, StopDetector } from "@kohra/shared/detect";
+import { step, type SimVehicle } from "@kohra/shared/traffic";
 
 const WS_URL: string = import.meta.env.VITE_WS_URL || MOCK_WS_URL;
+const params = new URLSearchParams(location.search);
 
-function vehicleId(): string {
-  let id = localStorage.getItem("kohra.vehicleId");
-  if (!id) localStorage.setItem("kohra.vehicleId", (id = `phone-${crypto.randomUUID().slice(0, 8)}`));
+function vehicleId(demo: boolean): string {
+  // Demo vehicles are per tab, so several tabs on one laptop are separate vehicles.
+  const store = demo ? sessionStorage : localStorage;
+  const key = demo ? "kohra.demoVehicleId" : "kohra.vehicleId";
+  let id = store.getItem(key);
+  if (!id) store.setItem(key, (id = `${demo ? "demo" : "phone"}-${crypto.randomUUID().slice(0, 6)}`));
   return id;
 }
 
@@ -35,7 +47,7 @@ function speakText(text: string, lang: Lang) {
   speechSynthesis.speak(u);
 }
 
-/** Play a voice-pack clip; fall back to speech with `fallback` text. */
+/** Play a voice-pack clip (Polly); fall back to the browser's speech. */
 function say(key: string, lang: Lang, fallback: string) {
   const entry = manifest?.[lang]?.[key];
   if (entry) {
@@ -44,41 +56,139 @@ function say(key: string, lang: Lang, fallback: string) {
   } else speakText(fallback, lang);
 }
 
+const LABEL: Record<WarningMsg["hazard"], [string, string]> = {
+  stopped_vehicle: ["Vehicle stopped", "गाड़ी रुकी है"],
+  crash: ["Crash", "दुर्घटना"],
+  fog_wall: ["Thick fog", "घना कोहरा"],
+  hard_braking: ["Vehicles braking", "आगे गाड़ियाँ ब्रेक लगा रही हैं"],
+};
+
 function phrase(w: WarningMsg, lang: Lang): string {
-  const what = { stopped_vehicle: ["Vehicle stopped", "गाड़ी रुकी है"], crash: ["Crash", "दुर्घटना"], fog_wall: ["Thick fog", "घना कोहरा"] }[w.hazard];
-  const slow = w.suggestedKmh ? (lang === "hi" ? ` ${w.suggestedKmh} की रफ़्तार से चलें।` : ` Slow to ${w.suggestedKmh}.`) : "";
-  return lang === "hi" ? `${what[1]}, ${w.distanceM} मीटर आगे।${slow}` : `${what[0]}, ${w.distanceM} metres ahead.${slow}`;
+  const hi = lang === "hi";
+  if (w.hazard === "hard_braking" && w.level === "strong")
+    return hi ? `आगे तेज़ ब्रेक, ${w.distanceM} मीटर। अभी धीरे करें।` : `Hard braking ahead, ${w.distanceM} metres. Slow down now.`;
+  const [en, hin] = LABEL[w.hazard];
+  const slow = w.suggestedKmh ? (hi ? ` ${w.suggestedKmh} की रफ़्तार से चलें।` : ` Slow to ${w.suggestedKmh}.`) : "";
+  return hi ? `${hin}, ${w.distanceM} मीटर आगे।${slow}` : `${en}, ${w.distanceM} metres ahead.${slow}`;
+}
+
+function headline(w: WarningMsg): string {
+  if (w.hazard === "hard_braking") return w.level === "strong" ? "Hard braking ahead" : "Vehicles braking ahead";
+  return `${LABEL[w.hazard][0]} ahead`;
+}
+
+function colour(w?: WarningMsg): string {
+  if (!w) return "#111";
+  if (w.hazard === "hard_braking" && w.level !== "strong") return "#8a5a00";
+  return "#7a1010";
 }
 
 /* ---------------- app ---------------- */
 
-export function App() {
-  const [started, setStarted] = useState(false);
-  const [status, setStatus] = useState("not connected");
-  const [speed, setSpeed] = useState(0);
-  const [warning, setWarning] = useState<WarningMsg>();
-  const [crashId, setCrashId] = useState<string>();
-  const [lang, setLang] = useState<Lang>("hi");
-  const [note, setNote] = useState("");
-  const ws = useRef<WebSocket | undefined>(undefined);
-  const last = useRef<GeolocationPosition | undefined>(undefined);
-  const id = useRef(vehicleId());
+interface Setup {
+  demo: boolean;
+  km: number;
+  kmh: number;
+  dir: Dir;
+  lang: Lang;
+}
 
-  const send = (m: ClientMsg) => ws.current?.readyState === WebSocket.OPEN && ws.current.send(JSON.stringify(m));
+export function App() {
+  const [setup, setSetup] = useState<Setup>({
+    demo: params.has("demo"),
+    km: Number(params.get("km") ?? 61.5),
+    kmh: Number(params.get("kmh") ?? 70),
+    dir: params.get("dir") === "-1" ? -1 : 1,
+    lang: params.get("lang") === "en" ? "en" : "hi",
+  });
+  const [started, setStarted] = useState(false);
 
   async function start() {
     // iOS: motion sensors and audio need a tap first.
     const DME = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
     await DME.requestPermission?.().catch(() => undefined);
-    audio.src = "data:audio/mp3;base64,"; // unlock the audio element inside the tap
+    audio.src = "data:audio/mp3;base64,";
     audio.play().catch(() => undefined);
-    say("fog_mode_on", lang, lang === "hi" ? "कोहरा कवच चालू" : "Kohra Kavach is on");
+    say("fog_mode_on", setup.lang, setup.lang === "hi" ? "कोहरा कवच चालू" : "Kohra Kavach is on");
     setStarted(true);
   }
 
+  if (!started) return <SetupScreen setup={setup} onChange={setSetup} onStart={start} />;
+  return <Drive setup={setup} />;
+}
+
+function SetupScreen({ setup, onChange, onStart }: { setup: Setup; onChange: (s: Setup) => void; onStart: () => void }) {
+  const set = (p: Partial<Setup>) => onChange({ ...setup, ...p });
+  return (
+    <main style={styles.main}>
+      <h1 style={{ fontSize: 40, margin: 0 }}>Kohra Kavach</h1>
+      <p style={{ fontSize: 18, maxWidth: 360, margin: 0 }}>Spoken warnings from the vehicles ahead of you in fog. Keep your eyes on the road.</p>
+      <div style={styles.row}>
+        <button style={setup.lang === "hi" ? styles.on : styles.off} onClick={() => set({ lang: "hi" })}>
+          हिन्दी
+        </button>
+        <button style={setup.lang === "en" ? styles.on : styles.off} onClick={() => set({ lang: "en" })}>
+          English
+        </button>
+      </div>
+      <div style={styles.row}>
+        <button style={!setup.demo ? styles.on : styles.off} onClick={() => set({ demo: false })}>
+          Real GPS
+        </button>
+        <button style={setup.demo ? styles.on : styles.off} onClick={() => set({ demo: true })}>
+          Demo vehicle
+        </button>
+      </div>
+      {setup.demo && (
+        <div style={{ ...styles.row, flexDirection: "column", gap: 10, fontSize: 18 }}>
+          <label>
+            Start at km <input style={styles.input} type="number" step={0.1} value={setup.km} onChange={(e) => set({ km: Number(e.target.value) })} /> of{" "}
+            {(corridor.lengthM / 1000).toFixed(0)}
+          </label>
+          <label>
+            Speed <input style={styles.input} type="number" step={5} value={setup.kmh} onChange={(e) => set({ kmh: Number(e.target.value) })} /> km/h
+          </label>
+          <label>
+            <select style={styles.input} value={setup.dir} onChange={(e) => set({ dir: Number(e.target.value) as Dir })}>
+              <option value={1}>towards Agra</option>
+              <option value={-1}>towards Greater Noida</option>
+            </select>
+          </label>
+        </div>
+      )}
+      <button style={styles.big} onClick={onStart}>
+        Start drive
+      </button>
+    </main>
+  );
+}
+
+function Drive({ setup }: { setup: Setup }) {
+  const { lang, demo } = setup;
+  const [status, setStatus] = useState("connecting");
+  const [speed, setSpeed] = useState(0);
+  const [warning, setWarning] = useState<WarningMsg>();
+  const [crashId, setCrashId] = useState<string>();
+  const [note, setNote] = useState("");
+  const [, force] = useState(0);
+  const ws = useRef<WebSocket | undefined>(undefined);
+  const lastFix = useRef<{ lat: number; lon: number; ts: number } | undefined>(undefined);
+  const id = useRef(vehicleId(demo));
+  const sim = useRef<SimVehicle>({
+    vehicleId: id.current,
+    kind: "car",
+    dir: setup.dir,
+    chainageM: setup.km * 1000,
+    speedKmh: setup.kmh,
+    cruiseKmh: setup.kmh,
+    stopping: false,
+    crashed: false,
+  });
+
+  const send = (m: ClientMsg) => ws.current?.readyState === WebSocket.OPEN && ws.current.send(JSON.stringify(m));
+
   // Keep the screen on while driving.
   useEffect(() => {
-    if (!started) return;
     let lock: WakeLockSentinel | undefined;
     const take = () => navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => undefined);
     take();
@@ -88,14 +198,26 @@ export function App() {
       document.removeEventListener("visibilitychange", onVis);
       lock?.release();
     };
-  }, [started]);
+  }, []);
 
-  // Connection, GPS, hard-stop and crash detection.
   useEffect(() => {
-    if (!started) return;
-    const hardStop = new HardStopDetector();
+    const detector = new StopDetector();
     const crash = new CrashDetector();
-    let warningTimer: ReturnType<typeof setTimeout> | undefined;
+    let clearTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** One position sample: report it and run detection. `gpsSpeed` false = speed derived from distance, too coarse to detect braking. */
+    function sample(ts: number, lat: number, lon: number, kmh: number, heading: number | undefined, accuracyM: number | undefined, gpsSpeed: boolean) {
+      lastFix.current = { lat, lon, ts };
+      setSpeed(kmh);
+      send({ action: "pos", vehicleId: id.current, ts, lat, lon, speedKmh: kmh, heading });
+      if (!gpsSpeed) return;
+      const { braking, stop } = detector.push(ts, kmh, accuracyM);
+      if (braking) send({ action: "braking", vehicleId: id.current, ts, lat, lon, speedBeforeKmh: braking.speedBeforeKmh, speedNowKmh: braking.speedNowKmh, decelMs2: braking.decelMs2 });
+      if (stop) {
+        send({ action: "hardstop", vehicleId: id.current, ts, lat, lon, speedBeforeKmh: stop.speedBeforeKmh, peakDecelMs2: stop.peakDecelMs2 });
+        setNote("Your stop was shared with the traffic behind you. Hazard lights on.");
+      }
+    }
 
     const sock = new WebSocket(WS_URL);
     ws.current = sock;
@@ -110,71 +232,84 @@ export function App() {
         send({ action: "ack", vehicleId: id.current, warningId: m.warningId, receivedTs: Date.now() });
         setWarning(m);
         say(m.voiceKey, lang, phrase(m, lang));
-        clearTimeout(warningTimer);
-        warningTimer = setTimeout(() => setWarning(undefined), 20_000);
+        clearTimeout(clearTimer);
+        clearTimer = setTimeout(() => setWarning(undefined), 20_000);
+        if (demo) {
+          // The virtual driver reacts like the simulator's drivers do.
+          const v = sim.current;
+          const at = v.chainageM + v.dir * m.distanceM;
+          if (v.warnedHazardChainageM === undefined || (at - v.warnedHazardChainageM) * v.dir < 0) {
+            v.warnedHazardChainageM = at;
+            v.warnedForS = 0;
+          }
+        }
       } else if (m.type === "crash_check") {
         setCrashId(m.crashId);
         say("are_you_ok", lang, lang === "hi" ? "क्या आप ठीक हैं? ठीक हैं तो बटन दबाएँ।" : "Are you OK? Tap the button if you are.");
       }
     };
 
-    const watch = navigator.geolocation.watchPosition(
-      (p) => {
-        last.current = p;
-        const kmh = Math.max(0, (p.coords.speed ?? 0) * 3.6);
-        setSpeed(kmh);
-        send({ action: "pos", vehicleId: id.current, ts: p.timestamp, lat: p.coords.latitude, lon: p.coords.longitude, speedKmh: kmh, heading: p.coords.heading ?? undefined });
-        const ev = hardStop.push(p.timestamp, kmh);
-        if (ev) {
-          send({ action: "hardstop", vehicleId: id.current, ts: ev.ts, lat: p.coords.latitude, lon: p.coords.longitude, speedBeforeKmh: ev.speedBeforeKmh, peakDecelMs2: ev.peakDecelMs2 });
-          setNote("Your stop was shared with the traffic behind you. Hazard lights on.");
+    const cleanups: (() => void)[] = [];
+
+    if (demo) {
+      // Virtual vehicle: physics at 10 Hz, "GPS" at 1 Hz like a real phone.
+      let tick = 0;
+      const timer = setInterval(() => {
+        step([sim.current], 0.1, { visibilityM: 50, reactionS: 1.2 });
+        if (++tick % 10 === 0) {
+          const v = sim.current;
+          const p = fromChainage(v.chainageM);
+          sample(Date.now(), p.lat, p.lon, Math.round(v.speedKmh * 10) / 10, v.dir === 1 ? p.bearingDeg : (p.bearingDeg + 180) % 360, 5, true);
+          force((n) => n + 1);
         }
-      },
-      (err) => setStatus(`GPS: ${err.message}`),
-      { enableHighAccuracy: true, maximumAge: 0 },
-    );
+      }, 100);
+      cleanups.push(() => clearInterval(timer));
+    } else {
+      const watch = navigator.geolocation.watchPosition(
+        (p) => {
+          const { latitude: lat, longitude: lon, speed: ms, heading, accuracy } = p.coords;
+          if (ms !== null) {
+            sample(p.timestamp, lat, lon, Math.max(0, ms * 3.6), heading ?? undefined, accuracy, true);
+          } else {
+            // Some browsers give no speed: derive it for display, but never detect from it.
+            const prev = lastFix.current;
+            const kmh = prev ? (haversineM([prev.lon, prev.lat], [lon, lat]) / Math.max(0.5, (p.timestamp - prev.ts) / 1000)) * 3.6 : 0;
+            sample(p.timestamp, lat, lon, kmh, heading ?? undefined, accuracy, false);
+          }
+        },
+        (err) => setStatus(`GPS: ${err.message}`),
+        { enableHighAccuracy: true, maximumAge: 0 },
+      );
+      cleanups.push(() => navigator.geolocation.clearWatch(watch));
+    }
 
     const onMotion = (e: DeviceMotionEvent) => {
       const a = e.acceleration;
       if (!a || a.x === null || a.y === null || a.z === null) return;
       const ev = crash.push(Date.now(), Math.hypot(a.x, a.y, a.z));
-      const p = last.current;
-      if (ev && p) send({ action: "crash", vehicleId: id.current, ts: ev.ts, lat: p.coords.latitude, lon: p.coords.longitude, peakG: ev.peakG });
+      const f = lastFix.current;
+      if (ev && f) send({ action: "crash", vehicleId: id.current, ts: ev.ts, lat: f.lat, lon: f.lon, peakG: ev.peakG });
     };
     window.addEventListener("devicemotion", onMotion);
+    cleanups.push(() => window.removeEventListener("devicemotion", onMotion));
 
     return () => {
-      navigator.geolocation.clearWatch(watch);
-      window.removeEventListener("devicemotion", onMotion);
-      clearTimeout(warningTimer);
+      cleanups.forEach((c) => c());
+      clearTimeout(clearTimer);
       sock.close();
     };
-  }, [started, lang]);
+  }, []);
 
-  if (!started)
-    return (
-      <main style={styles.main}>
-        <h1 style={{ fontSize: 40, margin: 0 }}>Kohra Kavach</h1>
-        <p style={{ fontSize: 20, maxWidth: 360 }}>Spoken warnings from the vehicles ahead of you in fog. Keep your eyes on the road.</p>
-        <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} style={styles.select}>
-          <option value="hi">हिन्दी</option>
-          <option value="en">English</option>
-        </select>
-        <button style={styles.big} onClick={start}>
-          Start drive
-        </button>
-      </main>
-    );
-
+  const v = sim.current;
   return (
-    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : warning ? "#7a1010" : "#111" }}>
+    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : colour(warning) }}>
       <div style={{ opacity: 0.6, fontSize: 14 }}>
-        {status} · {speed.toFixed(0)} km/h
+        {status} · {speed.toFixed(0)} km/h{demo ? ` · demo at km ${(v.chainageM / 1000).toFixed(2)}` : ""}
       </div>
       {warning ? (
         <>
           <div style={{ fontSize: 112, fontWeight: 800, lineHeight: 1 }}>{warning.distanceM} m</div>
-          <div style={{ fontSize: 30 }}>{{ stopped_vehicle: "Vehicle stopped ahead", crash: "Crash ahead", fog_wall: "Thick fog ahead" }[warning.hazard]}</div>
+          <div style={{ fontSize: 30 }}>{headline(warning)}</div>
           {warning.suggestedKmh && <div style={{ fontSize: 26 }}>Slow to {warning.suggestedKmh} km/h</div>}
         </>
       ) : (
@@ -192,25 +327,34 @@ export function App() {
         </button>
       )}
       {note && <div style={{ fontSize: 16, opacity: 0.8, maxWidth: 360 }}>{note}</div>}
-      <div style={{ fontSize: 13, opacity: 0.5, maxWidth: 360 }}>No warning does not mean the road is clear. Slow down, keep your distance, low beam.</div>
-      {import.meta.env.DEV && (
-        <button
-          style={styles.small}
-          onClick={() => {
-            const p = last.current;
-            if (p) send({ action: "hardstop", vehicleId: id.current, ts: Date.now(), lat: p.coords.latitude, lon: p.coords.longitude, speedBeforeKmh: 80, peakDecelMs2: 7 });
-          }}
-        >
-          dev: send hard stop
-        </button>
+      {demo && (
+        <div style={styles.row}>
+          <button style={{ ...styles.off, borderColor: "#f55", color: "#f88" }} onClick={() => (v.stopping = true)} disabled={v.stopping}>
+            Brake hard
+          </button>
+          <button
+            style={styles.off}
+            onClick={() => {
+              v.stopping = false;
+              v.warnedHazardChainageM = undefined;
+              setNote("");
+            }}
+          >
+            Drive on
+          </button>
+        </div>
       )}
+      <div style={{ fontSize: 13, opacity: 0.5, maxWidth: 360 }}>No warning does not mean the road is clear. Slow down, keep your distance, low beam.</div>
     </main>
   );
 }
 
+const button = { fontSize: 18, padding: "10px 18px", borderRadius: 10, border: "1px solid #666", background: "transparent", color: "#fff" };
 const styles = {
   main: { minHeight: "100vh", margin: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 20, color: "#fff", background: "#111", fontFamily: "system-ui, sans-serif", textAlign: "center", padding: 24, boxSizing: "border-box" },
   big: { fontSize: 32, padding: "24px 48px", borderRadius: 16, border: 0, background: "#f2c200", color: "#111", fontWeight: 700 },
-  small: { fontSize: 12, padding: 8, background: "transparent", color: "#888", border: "1px solid #444", borderRadius: 8 },
-  select: { fontSize: 20, padding: 8 },
+  row: { display: "flex", gap: 10, alignItems: "center", justifyContent: "center" },
+  on: { ...button, background: "#f2c200", color: "#111", borderColor: "#f2c200" },
+  off: button,
+  input: { fontSize: 18, padding: 6, width: 90, background: "#222", color: "#fff", border: "1px solid #555", borderRadius: 6 },
 } satisfies Record<string, React.CSSProperties>;

@@ -8,7 +8,7 @@ import { RULES, TABLES, type ClientMsg, type Dir, type PositionFix, type ServerM
 import { dirFromHeading, dirFromMovement, nearTollPlaza, toChainage } from "@kohra/shared/corridor";
 import { ddb, emit, ttlIn } from "../../lib/aws";
 import { sendTo, toDashboards, type ConnectionItem } from "../../lib/clients";
-import { createHazard, duplicateNear, onAck, onPositions } from "../../lib/engine";
+import { clearVehicleHazards, createHazard, duplicateNear, onAck, onPositions } from "../../lib/engine";
 
 const ok: APIGatewayProxyResultV2 = { statusCode: 200 };
 
@@ -84,7 +84,28 @@ export async function handler(event: APIGatewayProxyWebsocketEventV2): Promise<A
       const hazardId = `stop-${msg.vehicleId}-${msg.ts}`;
       // Warn first, announce second: the fan-out is the latency-critical path.
       await createHazard({ hazardId, hazard: "stopped_vehicle", dir, chainageM, lat: msg.lat, lon: msg.lon, vehicleId: msg.vehicleId, sourceTs: msg.ts, receivedAt });
+      // Stage 1 -> stage 2: the "braking ahead" from this vehicle is superseded by "vehicle stopped".
+      await clearVehicleHazards(msg.vehicleId, "hard_braking");
       await emit("HardStopConfirmed", { hazardId, vehicleId: msg.vehicleId, ts: msg.ts, lat: msg.lat, lon: msg.lon, chainageM, dir, speedBeforeKmh: msg.speedBeforeKmh });
+      break;
+    }
+
+    case "braking": {
+      const { chainageM, offsetM } = toChainage(msg.lat, msg.lon);
+      const reason =
+        offsetM > RULES.maxOffsetM ? "off corridor" :
+        nearTollPlaza(chainageM, RULES.brakingTollExclusionM) ? "near toll plaza" :
+        msg.speedBeforeKmh < RULES.brakingMinSpeedKmh ? "too slow" :
+        msg.decelMs2 < RULES.brakingDecelMs2 ? "too gentle" :
+        (await duplicateNear(msg.vehicleId, "hard_braking", chainageM)) ? "duplicate" : undefined;
+      if (reason) {
+        console.log(JSON.stringify({ msg: "braking rejected", reason, vehicleId: msg.vehicleId, chainageM: Math.round(chainageM) }));
+        break;
+      }
+      const dir = await knownDir(msg.vehicleId);
+      const hazardId = `brake-${msg.vehicleId}-${msg.ts}`;
+      const { level = "soft" } = await createHazard({ hazardId, hazard: "hard_braking", dir, chainageM, lat: msg.lat, lon: msg.lon, vehicleId: msg.vehicleId, decelMs2: msg.decelMs2, sourceTs: msg.ts, receivedAt });
+      await emit("HardBraking", { hazardId, vehicleId: msg.vehicleId, ts: msg.ts, lat: msg.lat, lon: msg.lon, chainageM, dir, decelMs2: msg.decelMs2, level });
       break;
     }
 
@@ -180,7 +201,7 @@ async function savePosition(f: PositionFix, connectionId: string, sim: boolean):
   await ddb.send(
     new PutCommand({
       TableName: TABLES.vehicles,
-      Item: { ...prev, ...state, connectionId, peakKmh, peakTs, lastSlowdownTs, ttl: ttlIn(1800) },
+      Item: { ...prev, ...state, connectionId, seenAt: Date.now(), peakKmh, peakTs, lastSlowdownTs, ttl: ttlIn(1800) },
     }),
   );
 

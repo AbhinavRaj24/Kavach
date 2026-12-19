@@ -13,7 +13,7 @@
  * round trip, so it is an upper bound on one-way delivery.
  */
 import { DeleteCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { HAZARD_TTL_S, RULES, TABLES, voiceKeyFor, warnStepFor, type Dir, type HazardKind, type VehicleState, type WarningMsg } from "@kohra/shared";
+import { HAZARD_TTL_S, RULES, TABLES, voiceKeyFor, warnStepFor, type Dir, type HazardKind, type VehicleState, type WarningMsg, type WarnLevel } from "@kohra/shared";
 import { distanceAhead, upstreamRange } from "@kohra/shared/corridor";
 import { ddb, emit, ttlIn } from "./aws";
 import { sendTo } from "./clients";
@@ -29,6 +29,8 @@ export interface Hazard {
   /** vehicle that caused it (stopped / crashed); absent for fog walls */
   vehicleId?: string;
   suggestedKmh?: number;
+  /** hard_braking only */
+  level?: WarnLevel;
   /** when the source phone detected it (its own clock; shown, never used for latency) */
   sourceTs: number;
   /** when the server learned of it */
@@ -45,9 +47,10 @@ const RANGE_M: Record<HazardKind, number> = {
   stopped_vehicle: RULES.warnRangeM,
   crash: RULES.warnRangeM,
   fog_wall: RULES.fogWallWarnRangeM,
+  hard_braking: RULES.brakingWarnRangeM,
 };
 
-const SUGGESTED_KMH: Record<HazardKind, number> = { stopped_vehicle: 30, crash: 30, fog_wall: 40 };
+const SUGGESTED_KMH: Record<HazardKind, number> = { stopped_vehicle: 30, crash: 30, fog_wall: 40, hard_braking: 40 };
 
 /* ---------------- active hazards, cached briefly per Lambda instance ---------------- */
 
@@ -79,15 +82,36 @@ export interface NewHazard {
   lon: number;
   vehicleId?: string;
   suggestedKmh?: number;
+  /** hard_braking only: measured deceleration, m/s² */
+  decelMs2?: number;
   sourceTs: number;
   receivedAt: number;
 }
 
-/** Store a hazard and warn everyone behind it. Returns how many vehicles were warned. */
-export async function createHazard(n: NewHazard): Promise<number> {
+/**
+ * Stage 1 braking is "strong" when it was very hard on its own, or when another vehicle
+ * braked hard close by and recently (corroboration: Nexar-style, but it never blocks a warning).
+ */
+async function brakingLevel(n: NewHazard): Promise<WarnLevel> {
+  if ((n.decelMs2 ?? 0) >= RULES.brakingStrongDecelMs2) return "strong";
+  const others = (await activeHazards()).filter(
+    (h) =>
+      h.hazard === "hard_braking" &&
+      h.vehicleId !== n.vehicleId &&
+      h.dir === n.dir &&
+      Math.abs(h.chainageM - n.chainageM) <= RULES.brakingCorroborateM &&
+      n.receivedAt - h.receivedAt <= RULES.brakingCorroborateMs,
+  );
+  return others.length ? "strong" : "soft";
+}
+
+/** Store a hazard and warn everyone behind it. Returns how many vehicles were warned, and the level. */
+export async function createHazard(n: NewHazard): Promise<{ delivered: number; level?: WarnLevel }> {
+  const { decelMs2: _, ...rest } = n;
   const h: Hazard = {
-    ...n,
+    ...rest,
     suggestedKmh: n.suggestedKmh ?? SUGGESTED_KMH[n.hazard],
+    level: n.hazard === "hard_braking" ? await brakingLevel(n) : undefined,
     warned: {},
     ttl: ttlIn(HAZARD_TTL_S[n.hazard]),
   };
@@ -104,8 +128,8 @@ export async function createHazard(n: NewHazard): Promise<number> {
     await ddb.send(new UpdateCommand({ TableName: TABLES.hazards, Key: { hazardId: h.hazardId }, UpdateExpression: "SET initialRecipients = :n", ExpressionAttributeValues: { ":n": delivered } }));
   }
   if (delivered === 0) await emit("WarningsSent", { hazardId: h.hazardId, recipients: 0, p50LatencyMs: 0, maxLatencyMs: 0 });
-  console.log(JSON.stringify({ msg: "hazard created", hazardId: h.hazardId, hazard: h.hazard, chainageM: h.chainageM, dir: h.dir, warned: delivered, fanOutMs: Date.now() - h.receivedAt }));
-  return delivered;
+  console.log(JSON.stringify({ msg: "hazard created", hazardId: h.hazardId, hazard: h.hazard, level: h.level, chainageM: h.chainageM, dir: h.dir, warned: delivered, fanOutMs: Date.now() - h.receivedAt }));
+  return { delivered, level: h.level };
 }
 
 interface Behind {
@@ -127,7 +151,7 @@ async function vehiclesBehind(h: Hazard): Promise<Behind[]> {
   );
   const fresh = Date.now() - 60_000;
   return (res.Items ?? [])
-    .filter((v) => v.connectionId && (v.ts as number) > fresh)
+    .filter((v) => v.connectionId && ((v.seenAt as number | undefined) ?? 0) > fresh)
     .map((v) => ({ vehicleId: v.vehicleId as string, connectionId: v.connectionId as string, distanceM: distanceAhead(v.chainageM as number, h.chainageM, h.dir) }))
     .filter((v) => v.distanceM > 0);
 }
@@ -143,7 +167,8 @@ function warning(h: Hazard, vehicleId: string, distanceM: number, first: boolean
     hazard: h.hazard,
     distanceM: Math.round(distanceM / 10) * 10,
     suggestedKmh: h.suggestedKmh,
-    voiceKey: voiceKeyFor(h.hazard, distanceM),
+    level: h.level,
+    voiceKey: voiceKeyFor(h.hazard, distanceM, h.level),
     sourceTs: h.sourceTs,
     sentTs: Date.now(),
   };
@@ -164,7 +189,7 @@ export async function onPositions(states: VehicleState[], connectionId: string):
   for (const v of states) {
     for (const h of hazards) {
       if (h.vehicleId === v.vehicleId) {
-        if (h.hazard === "stopped_vehicle" && v.speedKmh > 15 && Math.abs(v.chainageM - h.chainageM) > 100) work.push(clearHazard(h.hazardId));
+        if (sourceHasMovedOn(h, v)) work.push(clearHazard(h.hazardId));
         continue;
       }
       if (h.dir !== v.dir) continue;
@@ -197,6 +222,20 @@ async function warnIfNewStep(h: Hazard, vehicleId: string, distanceM: number, st
   }
   (h.warned ??= {})[vehicleId] = step;
   await sendTo(connectionId, warning(h, vehicleId, distanceM, first));
+}
+
+/** A stopped vehicle that drives off, or a braking vehicle that speeds up again or moves well past the spot. */
+function sourceHasMovedOn(h: Hazard, v: VehicleState): boolean {
+  const moved = Math.abs(v.chainageM - h.chainageM);
+  if (h.hazard === "stopped_vehicle") return v.speedKmh > 15 && moved > 100;
+  if (h.hazard === "hard_braking") return (v.speedKmh >= RULES.brakingMinSpeedKmh && Date.now() - h.receivedAt > 8000) || moved > RULES.brakingWarnRangeM;
+  return false;
+}
+
+/** Clear a vehicle's own hazards of one kind, e.g. its "braking" once it is confirmed "stopped". */
+export async function clearVehicleHazards(vehicleId: string, kind: HazardKind): Promise<void> {
+  const mine = (await activeHazards()).filter((h) => h.vehicleId === vehicleId && h.hazard === kind);
+  await Promise.all(mine.map((h) => clearHazard(h.hazardId)));
 }
 
 export async function clearHazard(hazardId: string): Promise<void> {
@@ -242,5 +281,6 @@ export async function onAck(warningId: string, serverNow: number): Promise<void>
 
 /** Is there already an active hazard of this kind from this vehicle near here? */
 export async function duplicateNear(vehicleId: string, kind: HazardKind, chainageM: number): Promise<boolean> {
-  return (await activeHazards()).some((h) => h.vehicleId === vehicleId && h.hazard === kind && Math.abs(h.chainageM - chainageM) < 150);
+  const within = kind === "hard_braking" ? RULES.brakingWarnRangeM : 150;
+  return (await activeHazards()).some((h) => h.vehicleId === vehicleId && h.hazard === kind && Math.abs(h.chainageM - chainageM) < within);
 }

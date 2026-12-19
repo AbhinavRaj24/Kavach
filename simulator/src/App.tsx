@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { MOCK_WS_URL, type ClientMsg, type ServerMsg, type WarningMsg } from "@kohra/shared";
 import { corridor, fromChainage } from "@kohra/shared/corridor";
 import { makeVehicles, step, toFixes, type SimVehicle } from "@kohra/shared/traffic";
-import { HardStopDetector } from "@kohra/shared/detect";
+import { StopDetector } from "@kohra/shared/detect";
 
 const WS_URL: string = import.meta.env.VITE_WS_URL || MOCK_WS_URL;
 const START_M = 63000;
@@ -28,7 +28,7 @@ export function App() {
   const [status, setStatus] = useState("idle");
   const [, force] = useState(0);
   const vehicles = useRef<SimVehicle[]>(freshTraffic());
-  const detectors = useRef(new Map<string, HardStopDetector>());
+  const detectors = useRef(new Map<string, StopDetector>());
   const lastWarning = useRef(new Map<string, WarningMsg>());
   const ws = useRef<WebSocket | undefined>(undefined);
 
@@ -56,7 +56,12 @@ export function App() {
       if (m.type !== "warning") return;
       const v = vehicles.current.find((x) => x.vehicleId === m.vehicleId);
       if (!v) return;
-      v.warnedHazardChainageM = v.chainageM + v.dir * m.distanceM;
+      // A driver reacts to the nearest hazard they have been told about.
+      const at = v.chainageM + v.dir * m.distanceM;
+      if (v.warnedHazardChainageM === undefined || (at - v.warnedHazardChainageM) * v.dir < 0) {
+        v.warnedHazardChainageM = at;
+        v.warnedForS = 0;
+      }
       lastWarning.current.set(m.vehicleId, m);
       send({ action: "ack", vehicleId: m.vehicleId, warningId: m.warningId, receivedTs: Date.now() });
     };
@@ -86,12 +91,12 @@ export function App() {
         if (appOn) {
           for (const v of vehicles.current) {
             let d = detectors.current.get(v.vehicleId);
-            if (!d) detectors.current.set(v.vehicleId, (d = new HardStopDetector()));
-            const ev = d.push(now, v.speedKmh);
-            if (ev) {
-              const p = fromChainage(v.chainageM);
-              send({ action: "hardstop", vehicleId: v.vehicleId, ts: ev.ts, lat: p.lat, lon: p.lon, speedBeforeKmh: ev.speedBeforeKmh, peakDecelMs2: ev.peakDecelMs2 });
-            }
+            if (!d) detectors.current.set(v.vehicleId, (d = new StopDetector()));
+            // Same 1 Hz speed samples a phone's GPS would give.
+            const { braking, stop } = d.push(now, v.speedKmh);
+            const p = fromChainage(v.chainageM);
+            if (braking) send({ action: "braking", vehicleId: v.vehicleId, ts: braking.ts, lat: p.lat, lon: p.lon, speedBeforeKmh: braking.speedBeforeKmh, speedNowKmh: braking.speedNowKmh, decelMs2: braking.decelMs2 });
+            if (stop) send({ action: "hardstop", vehicleId: v.vehicleId, ts: stop.ts, lat: p.lat, lon: p.lon, speedBeforeKmh: stop.speedBeforeKmh, peakDecelMs2: stop.peakDecelMs2 });
           }
           send({ action: "pos_batch", items: toFixes(vehicles.current, now) });
         }
@@ -146,7 +151,7 @@ export function App() {
                 <td align="right">{(v.chainageM / 1000).toFixed(2)}</td>
                 <td align="right">{v.dir === lead.dir ? Math.round((lead.chainageM - v.chainageM) * v.dir) : ""}</td>
                 <td align="right">{v.speedKmh.toFixed(0)}</td>
-                <td>{w ? `${w.voiceKey} (${w.distanceM} m)` : ""}</td>
+                <td>{w ? `${w.voiceKey} (${w.distanceM} m)${w.level === "strong" ? " STRONG" : ""}` : ""}</td>
                 <td>{v.crashed ? "CRASHED" : v.stopping ? "stopping" : ""}</td>
               </tr>
             );

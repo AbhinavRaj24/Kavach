@@ -11,7 +11,9 @@ import WebSocket from "ws";
 import { readFileSync } from "node:fs";
 import { PutEventsCommand, EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { fromIni } from "@aws-sdk/credential-providers";
-import { AWS_PROFILE, AWS_REGION, BUS_NAME, type Dir, type PositionFix, type ServerMsg, type WarningMsg } from "@kohra/shared";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { AWS_PROFILE, AWS_REGION, BUS_NAME, TABLES, type Dir, type PositionFix, type ServerMsg, type WarningMsg } from "@kohra/shared";
 import { fromChainage } from "@kohra/shared/corridor";
 
 const WS_URL =
@@ -45,6 +47,17 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 const warningsFor = (inbox: ServerMsg[], name: string) => inbox.filter((m): m is WarningMsg => m.type === "warning" && m.vehicleId === id(name));
+
+/** Remove hazards and vehicles left by any e2e run, so runs don't see each other. */
+const credentials = fromIni({ profile: process.env.AWS_PROFILE ?? AWS_PROFILE });
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: AWS_REGION, credentials }));
+async function cleanup() {
+  for (const [table, key] of [[TABLES.hazards, "hazardId"], [TABLES.vehicles, "vehicleId"]] as const) {
+    const items = (await ddb.send(new ScanCommand({ TableName: table, ProjectionExpression: key }))).Items ?? [];
+    await Promise.all(items.filter((i) => String(i[key]).includes("e2e-")).map((i) => ddb.send(new DeleteCommand({ TableName: table, Key: { [key]: i[key] } }))));
+  }
+}
+await cleanup();
 
 const dash = await connect("dashboard");
 const sim = await connect("simulator");
@@ -123,7 +136,7 @@ check(
 // 6. Fog wall from Part B: traffic up to 3 km behind is warned
 batch([fix("fw", 67500, 1, 80)]);
 await sleep(1500);
-const eb = new EventBridgeClient({ region: AWS_REGION, credentials: fromIni({ profile: process.env.AWS_PROFILE ?? AWS_PROFILE }) });
+const eb = new EventBridgeClient({ region: AWS_REGION, credentials });
 await eb.send(
   new PutEventsCommand({
     Entries: [
@@ -140,7 +153,38 @@ await sleep(3000);
 const fw = warningsFor(sim.inbox, "fw");
 check("fog wall warns a vehicle 2.1 km behind at the 2000 m step", fw[0]?.voiceKey === "fogwall_2000" && fw[0]?.suggestedKmh === 40, fw.map((w) => w.voiceKey).join(", "));
 
+// 7. Stage 1 "braking ahead": short range, soft; strong when corroborated or very hard; upgraded by a stop
+const B = 80000;
+batch([fix("bl", B, 1, 80), fix("b2", B - 100, 1, 80), fix("bf", B - 200, 1, 80), fix("bfar", B - 500, 1, 80)]);
+await sleep(1200);
+batch([fix("bl", B + 10, 1, 75), fix("b2", B - 90, 1, 78), fix("bf", B - 190, 1, 80), fix("bfar", B - 490, 1, 80)]);
+await sleep(1200);
+const bp = fromChainage(B + 10);
+sim.send({ action: "braking", vehicleId: id("bl"), ts: Date.now(), lat: bp.lat, lon: bp.lon, speedBeforeKmh: 80, speedNowKmh: 62, decelMs2: 5 });
+await sleep(1500);
+const bf1 = warningsFor(sim.inbox, "bf");
+check("braking warns a vehicle 200 m behind, soft", bf1[0]?.hazard === "hard_braking" && bf1[0]?.level === "soft" && bf1[0]?.voiceKey === "braking_150", bf1.map((w) => `${w.voiceKey}/${w.level}`).join(", "));
+check("braking does not warn 500 m behind (range 300 m)", warningsFor(sim.inbox, "bfar").length === 0);
+const b2p = fromChainage(B - 90);
+sim.send({ action: "braking", vehicleId: id("b2"), ts: Date.now(), lat: b2p.lat, lon: b2p.lon, speedBeforeKmh: 78, speedNowKmh: 60, decelMs2: 5 });
+await sleep(1500);
+const bf2 = warningsFor(sim.inbox, "bf").filter((w) => w.hazardId.includes(id("b2")));
+check("second vehicle braking nearby makes it strong", bf2[0]?.level === "strong" && bf2[0]?.voiceKey === "braking_strong_150", bf2.map((w) => `${w.voiceKey}/${w.level}`).join(", "));
+sim.send({ action: "hardstop", vehicleId: id("bl"), ts: Date.now(), lat: bp.lat, lon: bp.lon, speedBeforeKmh: 80, peakDecelMs2: 6 });
+await sleep(1500);
+const up = warningsFor(sim.inbox, "bf").filter((w) => w.hazard === "stopped_vehicle");
+check("braking vehicle that stops upgrades to 'vehicle stopped'", up.length === 1, up.map((w) => w.voiceKey).join(", "));
+const S = 85000;
+batch([fix("sl", S, 1, 90), fix("sf", S - 250, 1, 90)]);
+await sleep(1200);
+const sp = fromChainage(S);
+sim.send({ action: "braking", vehicleId: id("sl"), ts: Date.now(), lat: sp.lat, lon: sp.lon, speedBeforeKmh: 90, speedNowKmh: 66, decelMs2: 6.6 });
+await sleep(1500);
+const sf = warningsFor(sim.inbox, "sf");
+check("very hard braking alone is strong", sf[0]?.level === "strong", sf.map((w) => `${w.voiceKey}/${w.level}`).join(", "));
+
 sim.ws.close();
 dash.ws.close();
+await cleanup();
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

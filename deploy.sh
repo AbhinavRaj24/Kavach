@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Deploy one or more stacks: ./deploy.sh core | ops | ai | all
-# Order matters: core creates the event bus the others listen on.
+# Deploy a backend stack or a web app:
+#   ./deploy.sh core | ops | ai | all              SAM stacks (core first: it creates the event bus)
+#   ./deploy.sh driver-app | simulator | dashboard Amplify Hosting (HTTPS), built against the deployed backend
 set -euo pipefail
 cd "$(dirname "$0")"
 
 PROFILE="${AWS_PROFILE:-kohra}"
 REGION="${AWS_REGION:-ap-south-1}"
 export PATH="$HOME/.local/bin:$PATH"
+aws_() { aws --profile "$PROFILE" --region "$REGION" "$@"; }
 
-deploy() {
+deploy_stack() {
   local part="$1"
   echo "==> building $part"
   npm run build -w "@kohra/$part"
@@ -26,8 +28,50 @@ deploy() {
     --no-fail-on-empty-changeset
 }
 
+# Amplify Hosting, manual deployment (no Git connection needed).
+deploy_web() {
+  local app="$1" name="kohra-$1" branch="main"
+  echo "==> pointing $app at the deployed backend"
+  ./scripts/pull-env.sh >/dev/null
+  echo "==> building $app"
+  npm run build -w "@kohra/$app"
+
+  local app_id
+  app_id="$(aws_ amplify list-apps --query "apps[?name=='$name'].appId | [0]" --output text)"
+  if [ "$app_id" = "None" ] || [ -z "$app_id" ]; then
+    echo "==> creating Amplify app $name"
+    app_id="$(aws_ amplify create-app --name "$name" --platform WEB --tags project=kohra-kavach --query app.appId --output text)"
+  fi
+  if ! aws_ amplify get-branch --app-id "$app_id" --branch-name "$branch" >/dev/null 2>&1; then
+    aws_ amplify create-branch --app-id "$app_id" --branch-name "$branch" --stage PRODUCTION >/dev/null
+  fi
+
+  local zip
+  zip="$(mktemp -d)/site.zip"
+  (cd "$app/dist" && python3 -I -c "import zipfile,os,sys
+with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:
+    [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'.')) for r,_,fs in os.walk('.') for f in fs]" "$zip")
+
+  local job url
+  read -r job url < <(aws_ amplify create-deployment --app-id "$app_id" --branch-name "$branch" --query "[jobId, zipUploadUrl]" --output text)
+  curl -sSf -X PUT -H "Content-Type: application/zip" --upload-file "$zip" "$url" >/dev/null
+  aws_ amplify start-deployment --app-id "$app_id" --branch-name "$branch" --job-id "$job" >/dev/null
+
+  echo -n "==> deploying"
+  local status=PENDING
+  for _ in $(seq 1 60); do
+    status="$(aws_ amplify get-job --app-id "$app_id" --branch-name "$branch" --job-id "$job" --query job.summary.status --output text)"
+    case "$status" in SUCCEED|FAILED|CANCELLED) break ;; esac
+    echo -n "."; sleep 3
+  done
+  echo " $status"
+  [ "$status" = "SUCCEED" ] || exit 1
+  echo "==> https://$branch.$app_id.amplifyapp.com"
+}
+
 case "${1:-}" in
-  core|ops|ai) deploy "$1" ;;
-  all) deploy core; deploy ops; deploy ai ;;
-  *) echo "usage: $0 core|ops|ai|all"; exit 1 ;;
+  core|ops|ai) deploy_stack "$1" ;;
+  all) deploy_stack core; deploy_stack ops; deploy_stack ai ;;
+  driver-app|simulator|dashboard) deploy_web "$1" ;;
+  *) echo "usage: $0 core|ops|ai|all|driver-app|simulator|dashboard"; exit 1 ;;
 esac
