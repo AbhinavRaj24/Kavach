@@ -16,7 +16,8 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
                                                EventBridge (kohra-bus)
                                     ┌───────────────────┼────────────────────┐
                                     ▼                   ▼                    ▼
-                           fog-wall detector     crash flow (SNS)     fog briefing (Bedrock, Polly)
+                           fog-wall detector  crash flow (Step Functions,  fog briefing (Bedrock, Polly)
+                                                  SNS patrol, SES family)
                                     └──────────── patrol & fleet dashboard ──┘
 ```
 
@@ -26,8 +27,8 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
 | `core/` | WebSocket API, live tables, event bus, warning engine (SAM stack `kohra-core`) |
 | `driver-app/` | Phone web app: sensors, voice warnings |
 | `simulator/` | Virtual vehicles on the expressway |
-| `ops/` | Fog-wall detection, crash flow, incidents (SAM stack `kohra-ops`) |
-| `dashboard/` | Patrol and fleet map |
+| `ops/` | Fog-wall detection, crash flow, incidents, dashboard sign-in and map key (SAM stack `kohra-ops`) |
+| `dashboard/` | Patrol and fleet control room: Amazon Location map, road strip, live event feed |
 | `ai/` | Fog forecast, Bedrock briefing, Polly voice pack (SAM stack `kohra-ai`) |
 
 ## Run it locally
@@ -42,7 +43,9 @@ npm run dev:driver       # http://localhost:5173
 npm run dev:sim          # http://localhost:5174
 ```
 
-The frontends use the mock unless `VITE_WS_URL` is set. `scripts/pull-env.sh` writes `.env.local` files pointing at the deployed backend; delete them to go back to the mock.
+The driver app and simulator use the mock unless `VITE_WS_URL` is set. The dashboard plays its own built-in demo scenario when `VITE_WS_URL` is empty (or with `?mock=1`). `scripts/pull-env.sh` writes `.env.local` files pointing at the deployed backend; delete them to go back to the mock.
+
+Tests: `npm test -w @kohra/ops`, `npm test -w @kohra/dashboard`, and against the deployed backend `npm run e2e -w @kohra/core`.
 
 ## Deploy
 
@@ -50,11 +53,15 @@ Requires the AWS CLI and SAM CLI, and an AWS profile named `kohra` (region `ap-s
 
 ```bash
 ./deploy.sh core     # first: creates the event bus and core tables
-./deploy.sh ops
+PATROL_EMAIL=patrol@example.com ./deploy.sh ops   # patrol alerts; confirm the email AWS sends
 ./deploy.sh ai
 ./scripts/pull-env.sh
 ./deploy.sh driver-app   # Amplify Hosting (HTTPS, needed for phone sensors); also simulator, dashboard
 ```
+
+`./deploy.sh ops` keeps the values it was last deployed with unless you set them again: `PATROL_EMAIL`, `ALERTS_FROM_EMAIL` (a verified SES sender for family emails; in the SES sandbox the recipient must be verified too) and `MAP_REFERERS` (sites allowed to use the map key, e.g. `https://main.<id>.amplifyapp.com/*,http://localhost:5175/*`). To test the ops stack on the bus: `npm run test-events -w @kohra/ops -- fogwall` (also `crash`, `crash-ok`).
+
+The dashboard has Cognito sign-in built in. It is off by default so anyone with the link can watch; `DASHBOARD_AUTH=1 ./scripts/pull-env.sh` before `./deploy.sh dashboard` turns it on (create users with `aws cognito-idp admin-create-user`).
 
 ## Testing on phones
 
@@ -66,9 +73,9 @@ Detection runs on the phone, from GPS speed (about one fix per second). The raw 
 
 1. **Braking ahead** (soft): speed falls by 4.5 m/s² or more (about 0.46 g) from 50 km/h or more. Vehicles up to 300 m behind are warned. It becomes **strong** when the braking is 6 m/s² or harder, or when a second vehicle brakes hard nearby.
 2. **Vehicle stopped**: from 40 km/h or more to a stop, held for two GPS fixes. Vehicles up to 2 km behind are warned, again at each distance step as they close in. A braking warning is upgraded to this when the vehicle stops.
-3. **Crash**: an impact over 4 g is reported at once.
+3. **Crash**: an impact over 4 g is reported at once. The phone asks "Are you OK?"; with no answer in 20 seconds a Step Functions flow emails the highway patrol and the family contact entered in the app.
 
-Stops and braking near toll plazas are ignored. Fog walls detected by the ops service warn traffic up to 3 km back.
+Stops and braking near toll plazas are ignored. When three or more vehicles slow sharply within 500 m and 2 minutes, the ops service marks a fog wall and traffic up to 3 km back is told to slow to 40 (or 30) km/h.
 
 To test a listener on the bus: `npm run mock:events -- HardStopConfirmed`.
 
