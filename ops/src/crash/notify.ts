@@ -33,7 +33,7 @@ export async function notifyFamily(to: string, subject: string, text: string): P
 
 export function maskEmail(email: string): string {
   const [user, domain] = email.split("@");
-  if (!domain) return "***";
+  if (!user || !domain) return "***";
   return `${user.slice(0, 1)}***@${domain}`;
 }
 

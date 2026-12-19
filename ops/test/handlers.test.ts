@@ -55,7 +55,7 @@ function installFakeTable() {
 
 const emitted = () =>
   ebMock.commandCalls(PutEventsCommand).map((c) => {
-    const e = c.args[0].input.Entries![0];
+    const e = c.args[0].input.Entries![0]!;
     return { source: e.Source, type: e.DetailType, detail: JSON.parse(e.Detail!) };
   });
 
@@ -84,7 +84,7 @@ describe("fog-wall detector handler", () => {
     const third = await handler(slowdown("v3", 120_380, 20) as any);
     expect(third.emitted).toBe(true);
 
-    const [ev] = emitted();
+    const ev = emitted()[0]!;
     expect(ev.source).toBe("kohra.ops");
     expect(ev.type).toBe("FogWallDetected");
     expect(ev.detail).toMatchObject({ dir: 1, chainageStartM: 120_000, chainageEndM: 120_380, vehicleCount: 3, suggestedKmh: 40 });
@@ -132,7 +132,7 @@ describe("crash flow lambdas", () => {
     expect(emitted()[0]).toEqual({
       source: "kohra.ops",
       type: "SendToVehicle",
-      detail: { vehicleId: "v9", message: { type: "crash_check", crashId: "crash-1" } },
+      detail: { vehicleId: "v9", message: { type: "crash_check", vehicleId: "v9", crashId: "crash-1" } },
     });
   });
 
@@ -142,7 +142,7 @@ describe("crash flow lambdas", () => {
     const { handler } = await import("../src/crash/driver-responded.js");
     const r = await handler({ detail: { crashId: "crash-1", vehicleId: "v9", ok: true } } as any);
     expect(r.result).toBe("driver ok");
-    expect(sfnMock.commandCalls(SendTaskSuccessCommand)[0].args[0].input.taskToken).toBe("tok");
+    expect(sfnMock.commandCalls(SendTaskSuccessCommand)[0]!.args[0].input.taskToken).toBe("tok");
   });
 
   it("escalate notifies patrol and family, then emits CrashEscalated", async () => {
@@ -152,7 +152,7 @@ describe("crash flow lambdas", () => {
     const out = await handler({ crash: crash as any, reason: "States.Timeout" });
     expect(out.notified).toEqual(["patrol", "family r***@example.com"]);
     expect(snsMock.commandCalls(PublishCommand)).toHaveLength(1);
-    expect(sesMock.commandCalls(SendEmailCommand)[0].args[0].input.Destination?.ToAddresses).toEqual(["riya@example.com"]);
+    expect(sesMock.commandCalls(SendEmailCommand)[0]!.args[0].input.Destination?.ToAddresses).toEqual(["riya@example.com"]);
     const ev = emitted().at(-1)!;
     expect(ev.type).toBe("CrashEscalated");
     expect(ev.detail).toEqual({ crashId: "crash-1", vehicleId: "v9", lat: 27.4, lon: 77.82, notified: out.notified });

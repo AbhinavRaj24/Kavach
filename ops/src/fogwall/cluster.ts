@@ -94,8 +94,8 @@ export function detectWall(newest: Observation, recent: Observation[]): Detected
 
   return {
     dir: newest.dir,
-    chainageStartM: Math.round(best[0].chainageM),
-    chainageEndM: Math.round(best[best.length - 1].chainageM),
+    chainageStartM: Math.round(best[0]!.chainageM),
+    chainageEndM: Math.round(best[best.length - 1]!.chainageM),
     vehicleIds: best.map((o) => o.vehicleId).sort(),
     suggestedKmh: severe ? 30 : 40,
     hasHardStop,
@@ -104,7 +104,7 @@ export function detectWall(newest: Observation, recent: Observation[]): Detected
 
 function span(o: Observation[]): number {
   if (o.length === 0) return Infinity;
-  return o[o.length - 1].chainageM - o[0].chainageM;
+  return o[o.length - 1]!.chainageM - o[0]!.chainageM;
 }
 
 /** Find an active wall in the same direction that overlaps (or nearly touches) the detected one. */

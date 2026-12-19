@@ -13,8 +13,8 @@ Parameters:
     Description: Custom event bus created by kohra-core. Use kohra-bus-dev (dev/bus-dev.yaml) to test before core is deployed.
   PatrolEmail:
     Type: String
-    Description: Email address that receives patrol crash alerts (confirm the SNS subscription email after deploy).
-    AllowedPattern: ".+@.+"
+    Default: ""
+    Description: Email address that receives patrol crash alerts (confirm the SNS subscription email after deploy). Leave empty to skip the subscription.
   AlertsFromEmail:
     Type: String
     Default: ""
@@ -26,6 +26,7 @@ Parameters:
 
 Conditions:
   HasReferers: !Not [!Equals [!Ref MapAllowedReferers, ""]]
+  HasPatrolEmail: !Not [!Equals [!Ref PatrolEmail, ""]]
 
 Globals:
   Function:
@@ -40,6 +41,8 @@ Globals:
         EVENT_BUS_NAME: !Ref EventBusName
         INCIDENTS_TABLE: !Ref IncidentsTable
         NODE_OPTIONS: --enable-source-maps
+    Tags:
+      project: kohra-kavach
 
 Resources:
   # ---------- Data ----------
@@ -70,8 +73,8 @@ Resources:
     Properties:
       FunctionName: kohra-ops-fogwall-detector
       Description: Detects fog walls from SharpSlowdown and HardStopConfirmed events
-      CodeUri: ./
-      Handler: handler.handler
+      CodeUri: dist/fogwall-detector/
+      Handler: index.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
         - EventBridgePutEventsPolicy: { EventBusName: !Ref EventBusName }
@@ -86,15 +89,6 @@ Resources:
             RetryPolicy:
               MaximumRetryAttempts: 2
               MaximumEventAgeInSeconds: 120
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Format: esm
-        OutExtension: [.js=.mjs]
-        Target: es2022
-        Sourcemap: true
-        EntryPoints: [src/fogwall/handler.ts]
-        External: ["@aws-sdk/*"]
 
   # ---------- Crash flow ----------
   PatrolTopic:
@@ -102,56 +96,43 @@ Resources:
     Properties:
       TopicName: kohra-patrol-alerts
       DisplayName: Kohra Kavach Patrol
-      Subscription:
-        - Protocol: email
-          Endpoint: !Ref PatrolEmail
+
+  PatrolEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasPatrolEmail
+    Properties:
+      TopicArn: !Ref PatrolTopic
+      Protocol: email
+      Endpoint: !Ref PatrolEmail
 
   AskDriverFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: kohra-ops-crash-ask-driver
       Description: Records a suspected crash and sends the Are-you-OK check
-      CodeUri: ./
-      Handler: ask-driver.handler
+      CodeUri: dist/crash-ask-driver/
+      Handler: index.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
         - EventBridgePutEventsPolicy: { EventBusName: !Ref EventBusName }
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Format: esm
-        OutExtension: [.js=.mjs]
-        Target: es2022
-        Sourcemap: true
-        EntryPoints: [src/crash/ask-driver.ts]
-        External: ["@aws-sdk/*"]
 
   RecordStepFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: kohra-ops-crash-record-step
       Description: Records a crash-flow step in kohra-incidents
-      CodeUri: ./
-      Handler: record-step.handler
+      CodeUri: dist/crash-record-step/
+      Handler: index.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Format: esm
-        OutExtension: [.js=.mjs]
-        Target: es2022
-        Sourcemap: true
-        EntryPoints: [src/crash/record-step.ts]
-        External: ["@aws-sdk/*"]
 
   EscalateFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: kohra-ops-crash-escalate
       Description: Notifies patrol and family, emits CrashEscalated
-      CodeUri: ./
-      Handler: escalate.handler
+      CodeUri: dist/crash-escalate/
+      Handler: index.handler
       Environment:
         Variables:
           PATROL_TOPIC_ARN: !Ref PatrolTopic
@@ -164,15 +145,6 @@ Resources:
             - Effect: Allow
               Action: [ses:SendEmail]
               Resource: "*"
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Format: esm
-        OutExtension: [.js=.mjs]
-        Target: es2022
-        Sourcemap: true
-        EntryPoints: [src/crash/escalate.ts]
-        External: ["@aws-sdk/*"]
 
   CrashFlowStateMachine:
     Type: AWS::Serverless::StateMachine
@@ -202,8 +174,8 @@ Resources:
     Properties:
       FunctionName: kohra-ops-crash-driver-responded
       Description: Resumes the crash flow when the driver taps I'm OK
-      CodeUri: ./
-      Handler: driver-responded.handler
+      CodeUri: dist/crash-driver-responded/
+      Handler: index.handler
       Environment:
         Variables:
           PATROL_TOPIC_ARN: !Ref PatrolTopic
@@ -222,15 +194,6 @@ Resources:
             Pattern:
               source: [kohra.core]
               detail-type: [CrashDriverResponded]
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Format: esm
-        OutExtension: [.js=.mjs]
-        Target: es2022
-        Sourcemap: true
-        EntryPoints: [src/crash/driver-responded.ts]
-        External: ["@aws-sdk/*"]
 
   # ---------- Dashboard sign-in ----------
   DashboardUserPool:

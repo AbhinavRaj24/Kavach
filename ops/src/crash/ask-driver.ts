@@ -35,7 +35,7 @@ export async function handler(input: AskDriverInput): Promise<void> {
     steps: [step("crash_suspected", `peak ${c.peakG} g`)],
   });
 
-  const msg: SendToVehicle = { vehicleId: c.vehicleId, message: { type: "crash_check", crashId: c.crashId } };
+  const msg: SendToVehicle = { vehicleId: c.vehicleId, message: { type: "crash_check", vehicleId: c.vehicleId, crashId: c.crashId } };
   await emit("SendToVehicle", msg);
   await addCrashStep(c.crashId, step("crash_check_sent"), "awaiting_driver");
 

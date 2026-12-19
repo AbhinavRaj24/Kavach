@@ -1,15 +1,17 @@
 /**
  * End-to-end test for Part B on real AWS: puts fake Part A events on the bus.
- * Uses your AWS CLI credentials (AWS_PROFILE / AWS_REGION).
+ * Uses the "kohra" AWS CLI profile (override with AWS_PROFILE).
  *
- *   npx tsx scripts/put-test-events.ts fogwall [--bus kohra-bus-dev]
- *   npx tsx scripts/put-test-events.ts crash --email you@example.com [--bus kohra-bus-dev]
+ *   npx tsx scripts/put-test-events.ts fogwall [--bus kohra-bus]
+ *   npx tsx scripts/put-test-events.ts crash --email you@example.com [--bus kohra-bus]
  *   npx tsx scripts/put-test-events.ts crash-ok --email you@example.com      (driver answers after 5 s)
  *
- * These events use source "kohra.core" to stand in for Part A. Use them only
- * on the dev bus, or on kohra-bus while Part A knows you're testing.
+ * These events use source "kohra.core" to stand in for Part A. On kohra-bus they
+ * also reach core: the fog wall warns real vehicles near km 127 towards Agra.
  */
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
+import { fromIni } from "@aws-sdk/credential-providers";
+import { AWS_PROFILE, AWS_REGION } from "@kohra/shared";
 import { randomUUID } from "node:crypto";
 
 const args = process.argv.slice(2);
@@ -18,8 +20,8 @@ const flag = (name: string, fallback?: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : fallback;
 };
-const bus = flag("bus", "kohra-bus-dev")!;
-const eb = new EventBridgeClient({});
+const bus = flag("bus", "kohra-bus")!;
+const eb = new EventBridgeClient({ region: AWS_REGION, credentials: fromIni({ profile: process.env.AWS_PROFILE ?? AWS_PROFILE }) });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function put(detailType: string, detail: object) {
@@ -71,11 +73,12 @@ const run: Record<string, () => Promise<void>> = {
   crash: () => crash(false),
   "crash-ok": () => crash(true),
 };
-if (!run[scenario]) {
-  console.error("Usage: tsx scripts/put-test-events.ts <fogwall|crash|crash-ok> [--email you@example.com] [--bus kohra-bus-dev]");
+const task = scenario ? run[scenario] : undefined;
+if (!task) {
+  console.error("Usage: tsx scripts/put-test-events.ts <fogwall|crash|crash-ok> [--email you@example.com] [--bus kohra-bus]");
   process.exit(1);
 }
-run[scenario]().catch((e) => {
+task().catch((e: unknown) => {
   console.error(e);
   process.exit(1);
 });

@@ -1,32 +1,16 @@
 {
-  "name": "kohra-ops",
-  "version": "1.0.0",
+  "name": "@kohra/ops",
+  "version": "0.1.0",
   "private": true,
   "description": "Kohra Kavach Part B: fog-wall detector and crash escalation (AWS SAM)",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "build": "node ../scripts/build-lambdas.mjs",
+    "typecheck": "tsc -p .",
     "test": "vitest run",
-    "lint:template": "cfn-lint template.yaml dev/bus-dev.yaml",
-    "build": "sam build",
-    "deploy": "sam deploy",
     "test-events": "tsx scripts/put-test-events.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.700.0",
-    "@aws-sdk/client-eventbridge": "^3.700.0",
-    "@aws-sdk/client-sesv2": "^3.700.0",
-    "@aws-sdk/client-sfn": "^3.700.0",
-    "@aws-sdk/client-sns": "^3.700.0",
-    "@aws-sdk/lib-dynamodb": "^3.700.0",
-    "esbuild": "^0.24.0"
-  },
-  "devDependencies": {
-    "@types/aws-lambda": "^8.10.145",
-    "@types/node": "^22.10.0",
-    "aws-sdk-client-mock": "^4.1.0",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "@kohra/shared": "*"
   }
 }

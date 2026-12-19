@@ -10,12 +10,36 @@ REGION="${AWS_REGION:-ap-south-1}"
 export PATH="$HOME/.local/bin:$PATH"
 aws_() { aws --profile "$PROFILE" --region "$REGION" "$@"; }
 
+# Current value of a stack parameter, empty if the stack or parameter doesn't exist.
+stack_param() {
+  local v
+  v="$(aws_ cloudformation describe-stacks --stack-name "$1" \
+    --query "Stacks[0].Parameters[?ParameterKey=='$2'].ParameterValue | [0]" --output text 2>/dev/null || true)"
+  [ "$v" = "None" ] && v=""
+  echo "$v"
+}
+
 deploy_stack() {
   local part="$1"
+  local params=()
+  if [ "$part" = "ops" ]; then
+    # Set these in the environment to change them; otherwise the deployed values are kept.
+    #   PATROL_EMAIL       inbox for patrol crash alerts (SNS, confirm the email after deploy)
+    #   ALERTS_FROM_EMAIL  verified SES sender for family emails
+    #   MAP_REFERERS       comma-separated sites allowed to use the map key
+    local patrol="${PATROL_EMAIL-$(stack_param kohra-ops PatrolEmail)}"
+    local from="${ALERTS_FROM_EMAIL-$(stack_param kohra-ops AlertsFromEmail)}"
+    local referers="${MAP_REFERERS-$(stack_param kohra-ops MapAllowedReferers)}"
+    local kv=()
+    [ -n "$patrol" ] && kv+=("PatrolEmail=$patrol")
+    [ -n "$from" ] && kv+=("AlertsFromEmail=$from")
+    [ -n "$referers" ] && kv+=("MapAllowedReferers=$referers")
+    [ "${#kv[@]}" -gt 0 ] && params=(--parameter-overrides "${kv[@]}")
+  fi
   echo "==> building $part"
   npm run build -w "@kohra/$part"
   echo "==> deploying kohra-$part"
-  sam deploy \
+  sam deploy "${params[@]}" \
     --template-file "$part/template.yaml" \
     --stack-name "kohra-$part" \
     --resolve-s3 \
