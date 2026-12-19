@@ -58,6 +58,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
   const ready = useRef(false);
   const [mapReady, setMapReady] = useState(false);
   const markers = useRef(new Map<string, maplibregl.Marker>());
+  /** The corridor's bounds, refitted on resize until the user moves the map themselves. */
+  const fit = useRef<maplibregl.LngLatBounds | null>(null);
+  const userMoved = useRef(false);
 
   useImperativeHandle(ref, () => ({
     flyTo(target) {
@@ -65,7 +68,10 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
       let center: [number, number] | null = null;
       if ("chainageM" in target) center = corridor ? fromChainage(corridor, target.chainageM) : null;
       else center = [target.lon, target.lat];
-      if (center) map.current.flyTo({ center, zoom: 13, speed: 1.4 });
+      if (center) {
+        userMoved.current = true;
+        map.current.flyTo({ center, zoom: 13, speed: 1.4 });
+      }
     },
   }), [corridor]);
 
@@ -116,7 +122,19 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
       m.fire("kohra:ready");
     });
     map.current = m;
+    // The grid can settle after the map is created; keep the canvas matched to its box.
+    const ro = new ResizeObserver(() => {
+      m.resize();
+      if (fit.current && !userMoved.current) m.fitBounds(fit.current, { padding: 60, duration: 0 });
+    });
+    const touched = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) userMoved.current = true;
+    };
+    m.on("dragstart", touched);
+    m.on("zoomstart", touched);
+    ro.observe(el.current);
     return () => {
+      ro.disconnect();
       ready.current = false;
       m.remove();
       map.current = null;
@@ -131,6 +149,8 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
       (m.getSource("corridor") as GeoJSONSource).setData(fc([line(corridor.coords, {})]));
       const b = new maplibregl.LngLatBounds();
       corridor.coords.forEach((c) => b.extend(c));
+      fit.current = b;
+      m.resize();
       m.fitBounds(b, { padding: 60, duration: 0 });
     };
     if (ready.current) apply(); else m.once("kohra:ready", apply);
@@ -202,12 +222,15 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
     for (const [id, w] of want) {
       let mk = markers.current.get(id);
       if (!mk) {
+        const outer = document.createElement("div");
         const node = document.createElement("div");
         node.innerHTML = `<span class="mk-dot"></span><span class="mk-label"></span>`;
-        mk = new maplibregl.Marker({ element: node, anchor: "left", offset: [-8, 0] }).setLngLat(w.lngLat).addTo(m);
+        outer.appendChild(node);
+        mk = new maplibregl.Marker({ element: outer, anchor: "left", offset: [-8, 0] }).setLngLat(w.lngLat).addTo(m);
         markers.current.set(id, mk);
       }
-      const node = mk.getElement();
+      // Style the inner element: maplibre positions the outer one with its own classes.
+      const node = mk.getElement().firstElementChild as HTMLElement;
       node.className = w.cls;
       node.title = w.title;
       (node.querySelector(".mk-label") as HTMLElement).textContent = w.label;
