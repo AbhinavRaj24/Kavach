@@ -26,7 +26,7 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
 | `shared/` | Contracts (`src/types.ts`), names and thresholds (`src/config.ts`), the corridor, a traffic model, local mocks |
 | `core/` | WebSocket API, live tables, event bus, warning engine (SAM stack `kohra-core`) |
 | `driver-app/` | Phone web app: sensors, voice warnings |
-| `simulator/` | Virtual vehicles on the expressway |
+| `simulator/` | Virtual vehicles on the expressway: scripted demo scenes, with and without the app side by side |
 | `ops/` | Fog-wall detection, crash flow, incidents, dashboard sign-in and map key (SAM stack `kohra-ops`) |
 | `dashboard/` | Patrol and fleet control room: Amazon Location map, road strip, live event feed |
 | `ai/` | Fog forecast, Bedrock briefing, Polly voice pack (SAM stack `kohra-ai`) |
@@ -63,6 +63,18 @@ PATROL_EMAIL=patrol@example.com ./deploy.sh ops   # patrol alerts; confirm the e
 
 The dashboard has Cognito sign-in built in. It is off by default so anyone with the link can watch; `DASHBOARD_AUTH=1 ./scripts/pull-env.sh` before `./deploy.sh dashboard` turns it on (create users with `aws cognito-idp admin-create-user`).
 
+## Demo scenes (simulator)
+
+The simulator runs the same traffic twice, one strip above the other: **without the app** (nobody connected, drivers see only as far as the fog allows) and **with Kohra Kavach** (every vehicle on the live network, reacting to the spoken warnings). Pick a scene, or open it directly with `?scene=`:
+
+| Scene | What happens |
+|---|---|
+| `?scene=stop` | A vehicle stops in 50 m fog. Without the app the traffic behind piles up; with it, everyone is warned within a second and stops in time |
+| `?scene=fogwall` | A fog wall across the road. The first vehicles brake hard entering it, the ops service marks the wall, and traffic up to 3 km back slows down before reaching it |
+| `?scene=crash` | A car crashes. The phone asks "Are you OK?"; answer from the simulator, or wait 20 s and the patrol is emailed and the phone is told help is on the way |
+
+Each run uses the next free stretch of the expressway, so retakes don't meet hazards left by the previous run. Keep the dashboard open next to it: the same events appear there live. The vehicles are simulated; say so in the video.
+
 ## Testing on phones
 
 Open the driver app on each phone and choose **Demo vehicle**: the phone becomes a virtual vehicle on the expressway, at the km and speed you pick, reacting to warnings like a real driver. Put one phone ahead of the others and tap **Brake hard**. Shortcut: `?demo&km=61.5&kmh=70&lang=en`.
@@ -73,7 +85,7 @@ Detection runs on the phone, from GPS speed (about one fix per second). The raw 
 
 1. **Braking ahead** (soft): speed falls by 4.5 m/s² or more (about 0.46 g) from 50 km/h or more. Vehicles up to 300 m behind are warned. It becomes **strong** when the braking is 6 m/s² or harder, or when a second vehicle brakes hard nearby.
 2. **Vehicle stopped**: from 40 km/h or more to a stop, held for two GPS fixes. Vehicles up to 2 km behind are warned, again at each distance step as they close in. A braking warning is upgraded to this when the vehicle stops.
-3. **Crash**: an impact over 4 g is reported at once. The phone asks "Are you OK?"; with no answer in 20 seconds a Step Functions flow emails the highway patrol and the family contact entered in the app.
+3. **Crash**: an impact over 4 g is reported at once. The phone asks "Are you OK?"; with no answer in 20 seconds a Step Functions flow emails the highway patrol and the family contact entered in the app, and the phone says help has been notified.
 
 Stops and braking near toll plazas are ignored. When three or more vehicles slow sharply within 500 m and 2 minutes, the ops service marks a fog wall and traffic up to 3 km back is told to slow to 40 (or 30) km/h.
 

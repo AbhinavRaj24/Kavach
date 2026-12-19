@@ -22,6 +22,21 @@ export interface SimVehicle {
   seenForS?: number;
   /** seconds since the driver heard a warning; braking starts after reactionS */
   warnedForS?: number;
+  /** advisory speed from a warning (fog wall): eased into gently, kept until slowUntilM */
+  slowToKmh?: number;
+  slowUntilM?: number;
+  slowForS?: number;
+  /** speed when this vehicle entered the fog bank, if it has */
+  fogEntryKmh?: number;
+}
+
+/** A stretch of dense fog drivers can't see into: they slow sharply once inside it (a fog wall). */
+export interface FogBank {
+  fromM: number;
+  toM: number;
+  visibilityM: number;
+  /** speed drivers drop to inside it */
+  kmh: number;
 }
 
 export interface TrafficOptions {
@@ -29,13 +44,16 @@ export interface TrafficOptions {
   visibilityM: number;
   /** driver reaction time once they see a hazard, in seconds */
   reactionS: number;
+  fogBank?: FogBank;
 }
 
 const BRAKE_MS2 = 6; // hard braking on a damp road
 const ACCEL_MS2 = 1.2;
 const MIN_GAP_M = 6;
+/** Easing off for an advisory speed: gentle enough not to look like sharp braking (< 30 km/h in 8 s). */
+const EASE_MS2 = 1;
 
-export function makeVehicles(opts: { count: number; dir: Dir; startChainageM: number; spacingM: number; seed?: number }): SimVehicle[] {
+export function makeVehicles(opts: { count: number; dir: Dir; startChainageM: number; spacingM: number; seed?: number; idPrefix?: string }): SimVehicle[] {
   let s = opts.seed ?? 7;
   const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const kinds: VehicleKind[] = ["car", "car", "truck", "bus", "car", "truck"];
@@ -43,7 +61,7 @@ export function makeVehicles(opts: { count: number; dir: Dir; startChainageM: nu
     const kind = kinds[i % kinds.length]!;
     const cruise = kind === "car" ? 80 + rand() * 20 : 60 + rand() * 15;
     return {
-      vehicleId: `sim-${opts.dir === 1 ? "a" : "g"}${String(i + 1).padStart(2, "0")}`,
+      vehicleId: `${opts.idPrefix ?? "sim-"}${opts.dir === 1 ? "a" : "g"}${String(i + 1).padStart(2, "0")}`,
       kind,
       dir: opts.dir,
       chainageM: opts.startChainageM - opts.dir * i * opts.spacingM,
@@ -66,9 +84,17 @@ export function step(vehicles: SimVehicle[], dtS: number, opts: TrafficOptions):
 
     if (v.stopping) target = 0;
 
+    const fb = opts.fogBank;
+    const inFog = fb !== undefined && v.chainageM >= fb.fromM && v.chainageM <= fb.toM;
+    if (inFog) {
+      v.fogEntryKmh ??= v.speedKmh;
+      target = Math.min(target, fb.kmh / 3.6);
+    }
+    const visibilityM = inFog ? fb.visibilityM : opts.visibilityM;
+
     // Seen hazard: only once the vehicle ahead is inside the fog's visibility, and only
     // after the driver's reaction time has passed. Until then they keep their speed.
-    if (ahead && ahead.gapM <= opts.visibilityM) {
+    if (ahead && ahead.gapM <= visibilityM) {
       v.seenForS = (v.seenForS ?? 0) + dtS;
       if (v.seenForS >= opts.reactionS) {
         const safe = Math.sqrt(Math.max(0, (ahead.v.speedKmh / 3.6) ** 2 + 2 * BRAKE_MS2 * Math.max(0, ahead.gapM - MIN_GAP_M)));
@@ -90,7 +116,20 @@ export function step(vehicles: SimVehicle[], dtS: number, opts: TrafficOptions):
       }
     }
 
-    const a = target < v0 ? -BRAKE_MS2 : ACCEL_MS2;
+    // Advisory speed (fog wall ahead): ease off, don't brake hard.
+    let soft = Infinity;
+    if (v.slowToKmh !== undefined) {
+      v.slowForS = (v.slowForS ?? 0) + dtS;
+      if (v.slowUntilM !== undefined && (v.chainageM - v.slowUntilM) * v.dir > 0) {
+        v.slowToKmh = v.slowUntilM = v.slowForS = undefined;
+      } else if (v.slowForS >= opts.reactionS) {
+        soft = v.slowToKmh / 3.6;
+      }
+    }
+
+    const hardBrake = target < v0;
+    target = Math.min(target, soft);
+    const a = target < v0 ? (hardBrake ? -BRAKE_MS2 : -EASE_MS2) : ACCEL_MS2;
     const v1 = Math.max(0, a < 0 ? Math.max(target, v0 + a * dtS) : Math.min(target, v0 + a * dtS));
     v.chainageM += v.dir * ((v0 + v1) / 2) * dtS;
     v.speedKmh = v1 * 3.6;
