@@ -172,6 +172,13 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
         title: `Vehicle stopped at ${km(h.chainageM)} ${towards(h.dir)}`,
       });
     }
+    for (const b of Object.values(state.braking)) {
+      want.set(`brake:${b.hazardId}`, {
+        lngLat: [b.lon, b.lat], cls: b.level === "strong" ? "mk mk-brake mk-brake-strong" : "mk mk-brake",
+        label: `Braking hard, ${km(b.chainageM)}`,
+        title: `Hard braking at ${km(b.chainageM)} ${towards(b.dir)}: traffic up to 300 m behind warned`,
+      });
+    }
     for (const c of Object.values(state.crashes)) {
       const label =
         c.status === "asking" ? "Possible crash: asking driver" :
@@ -206,7 +213,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ corridor,
       (node.querySelector(".mk-label") as HTMLElement).textContent = w.label;
       mk.setLngLat(w.lngLat);
     }
-  }, [state.stopped, state.crashes, state.walls, corridor, mapReady]);
+  }, [state.stopped, state.braking, state.crashes, state.walls, corridor, mapReady]);
 
   return <div ref={el} className="map" role="region" aria-label="Map of the Yamuna Expressway" />;
 });

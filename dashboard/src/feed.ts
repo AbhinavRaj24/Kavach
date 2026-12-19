@@ -49,7 +49,8 @@ export function useKohraFeed(
         let msg: any;
         try { msg = JSON.parse(m.data); } catch { return; }
         if (msg?.type === "positions" && Array.isArray(msg.vehicles)) {
-          dispatchRef.current({ type: "positions", ts: msg.ts ?? Date.now(), vehicles: msg.vehicles });
+          // Receipt time, not the server clock: vehicles that stop reporting are dropped by "expire".
+          dispatchRef.current({ type: "positions", ts: Date.now(), vehicles: msg.vehicles });
         } else if (msg?.type === "event") {
           const event = parseBusEvent(msg.event);
           if (event) dispatchRef.current({ type: "event", event, at: Date.now() });

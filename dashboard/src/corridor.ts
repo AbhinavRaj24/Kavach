@@ -1,4 +1,5 @@
 /** Chainage helpers for drawing fog walls and fog-risk stretches on the map. */
+import { corridor as shared } from "@kohra/shared/corridor";
 
 export type LonLat = [number, number];
 
@@ -40,6 +41,14 @@ export function corridorFromGeoJSON(gj: any): Corridor {
   const longest = lines.map(makeCorridor).sort((a, b) => b.lengthM - a.lengthM)[0];
   return longest;
 }
+
+/** The Yamuna Expressway line from @kohra/shared: the same chainage the warning network uses. */
+export function sharedCorridor(): Corridor {
+  return makeCorridor(shared.points as LonLat[]);
+}
+
+/** Main-carriageway toll plazas, in km from Greater Noida. */
+export const TOLL_PLAZAS_KM = shared.tollPlazas.map((t) => t.chainageM / 1000);
 
 export async function loadCorridor(url: string): Promise<Corridor> {
   const res = await fetch(url);

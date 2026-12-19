@@ -49,7 +49,7 @@ describe("store", () => {
       event: { type: "HardStopConfirmed", detail: { hazardId: "h1", vehicleId: "v1", ts: 1, lat: 27.4, lon: 77.8, chainageM: 1000, dir: 1, speedBeforeKmh: 60 } },
     });
     expect(Object.keys(s.stopped)).toEqual(["h1"]);
-    s = reducer(s, { type: "positions", ts: 2, vehicles: [{ vehicleId: "v1", kind: "car", sim: true, lat: 0, lon: 0, chainageM: 1010, dir: 1, speedKmh: 30 }] });
+    s = reducer(s, { type: "positions", ts: 2, vehicles: [{ vehicleId: "v1", kind: "car", sim: true, lat: 0, lon: 0, chainageM: 1010, dir: 1, speedKmh: 30, ts: 2 }] });
     expect(Object.keys(s.stopped)).toEqual([]);
   });
 
@@ -62,5 +62,27 @@ describe("store", () => {
     expect(Object.keys(s.walls)).toHaveLength(1);
     s = reducer(s, { type: "expire", now: 16 * 60_000 });
     expect(Object.keys(s.walls)).toHaveLength(0);
+  });
+
+  it("merges position deltas and drops vehicles that stop reporting", () => {
+    const v = (id: string, m: number) => ({ vehicleId: id, kind: "car" as const, sim: true, lat: 0, lon: 0, chainageM: m, dir: 1 as const, speedKmh: 80, ts: 0 });
+    let s = reducer(initialState, { type: "positions", ts: 0, vehicles: [v("a", 100), v("b", 200)] });
+    s = reducer(s, { type: "positions", ts: 50_000, vehicles: [v("a", 150)] });
+    expect(s.vehicles.map((x) => [x.vehicleId, x.chainageM])).toEqual([["a", 150], ["b", 200]]);
+    s = reducer(s, { type: "expire", now: 70_000 });
+    expect(s.vehicles.map((x) => x.vehicleId)).toEqual(["a"]);
+  });
+
+  it("shows hard braking until the vehicle stops or 45 s pass", () => {
+    const braking = { hazardId: "b1", vehicleId: "v1", ts: 0, lat: 27.4, lon: 77.8, chainageM: 1000, dir: 1 as const, decelMs2: 5.2, level: "soft" as const };
+    let s = reducer(initialState, { type: "event", at: 0, event: { type: "HardBraking", detail: braking } });
+    expect(Object.keys(s.braking)).toEqual(["b1"]);
+    expect(reducer(s, { type: "expire", now: 46_000 }).braking).toEqual({});
+    s = reducer(s, {
+      type: "event", at: 5_000,
+      event: { type: "HardStopConfirmed", detail: { hazardId: "h1", vehicleId: "v1", ts: 5_000, lat: 27.4, lon: 77.8, chainageM: 1010, dir: 1, speedBeforeKmh: 60 } },
+    });
+    expect(s.braking).toEqual({});
+    expect(Object.keys(s.stopped)).toEqual(["h1"]);
   });
 });

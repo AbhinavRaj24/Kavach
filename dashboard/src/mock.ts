@@ -51,7 +51,7 @@ export function startMock(corridor: Corridor, dispatch: (a: Action) => void): ()
 
   const pos = (c: SimCar): VehiclePos => {
     const [lon, lat] = fromChainage(corridor, c.chainageM);
-    return { vehicleId: c.vehicleId, kind: c.kind, sim: c.sim, lat, lon, chainageM: c.chainageM, dir: c.dir, speedKmh: c.speedKmh };
+    return { vehicleId: c.vehicleId, kind: c.kind, sim: c.sim, lat, lon, chainageM: c.chainageM, dir: c.dir, speedKmh: c.speedKmh, ts: now() };
   };
 
   const send = (event: BusEvent) => dispatch({ type: "event", event, at: Date.now() });
@@ -122,7 +122,8 @@ export function startMock(corridor: Corridor, dispatch: (a: Action) => void): ()
   function slow(c: SimCar, toKmh: number) {
     const from = c.speedKmh;
     c.speedKmh = toKmh;
-    send({ type: "SharpSlowdown", detail: { vehicleId: c.vehicleId, ts: now(), chainageM: c.chainageM, dir: c.dir, fromKmh: from, toKmh } });
+    const [lon, lat] = fromChainage(corridor, c.chainageM);
+    send({ type: "SharpSlowdown", detail: { vehicleId: c.vehicleId, ts: now(), lat, lon, chainageM: c.chainageM, dir: c.dir, fromKmh: from, toKmh } });
   }
 
   const step = () => {

@@ -1,23 +1,15 @@
 /**
- * Dashboard view of the shared contracts (team plan sections 2 and 3).
- * Mirrors shared/types.ts (owned by Part A). When that file lands, re-export
- * from it here instead and fix any name differences.
+ * Dashboard view of the shared contracts. The shapes live in @kohra/shared
+ * (owned by Part A); this file only names them for the dashboard.
  */
+import type { EventDetails, FogRisk, VehicleKind, VehicleState } from "@kohra/shared";
 
-export type Dir = 1 | -1;
-export type Kind = "car" | "truck" | "bus" | "bike";
-export type Risk = "low" | "dense" | "very_dense";
+export type { Dir } from "@kohra/shared";
+export type Kind = VehicleKind;
+export type Risk = FogRisk;
 
-export interface VehiclePos {
-  vehicleId: string;
-  kind: Kind;
-  sim: boolean;
-  lat: number;
-  lon: number;
-  chainageM: number;
-  dir: Dir;
-  speedKmh: number;
-}
+/** One vehicle as the dashboard draws it. `ts` is the vehicle's last fix (phone clock). */
+export type VehiclePos = VehicleState;
 
 export interface PositionsMsg {
   type: "positions";
@@ -25,33 +17,19 @@ export interface PositionsMsg {
   vehicles: VehiclePos[];
 }
 
-export interface HardStopConfirmed {
-  hazardId: string; vehicleId: string; ts: number; lat: number; lon: number;
-  chainageM: number; dir: Dir; speedBeforeKmh: number;
-}
-export interface SharpSlowdown {
-  vehicleId: string; ts: number; chainageM: number; dir: Dir; fromKmh: number; toKmh: number;
-}
-export interface WarningsSent {
-  hazardId: string; recipients: number; p50LatencyMs: number; maxLatencyMs: number;
-}
-export interface CrashSuspected {
-  crashId: string; vehicleId: string; ts: number; lat: number; lon: number;
-  chainageM: number; dir: Dir; peakG: number; emergencyEmail?: string;
-}
-export interface CrashDriverResponded { crashId: string; vehicleId: string; ok: true }
-export interface FogWallDetected {
-  wallId: string; dir: Dir; chainageStartM: number; chainageEndM: number;
-  suggestedKmh: number; vehicleCount: number; ts: number;
-}
-export interface CrashEscalated { crashId: string; vehicleId: string; lat: number; lon: number; notified: string[] }
-export interface FogRiskUpdated {
-  validUntil: string | number;
-  segments: { dir: Dir; fromM: number; toM: number; visibilityM: number; risk: Risk }[];
-}
+export type HardStopConfirmed = EventDetails["HardStopConfirmed"];
+export type HardBraking = EventDetails["HardBraking"];
+export type SharpSlowdown = EventDetails["SharpSlowdown"];
+export type WarningsSent = EventDetails["WarningsSent"];
+export type CrashSuspected = EventDetails["CrashSuspected"];
+export type CrashDriverResponded = EventDetails["CrashDriverResponded"];
+export type FogWallDetected = EventDetails["FogWallDetected"];
+export type CrashEscalated = EventDetails["CrashEscalated"];
+export type FogRiskUpdated = EventDetails["FogRiskUpdated"];
 
 export type BusEvent =
   | { type: "HardStopConfirmed"; detail: HardStopConfirmed }
+  | { type: "HardBraking"; detail: HardBraking }
   | { type: "SharpSlowdown"; detail: SharpSlowdown }
   | { type: "WarningsSent"; detail: WarningsSent }
   | { type: "CrashSuspected"; detail: CrashSuspected }
@@ -61,14 +39,14 @@ export type BusEvent =
   | { type: "FogRiskUpdated"; detail: FogRiskUpdated };
 
 const KNOWN = new Set([
-  "HardStopConfirmed", "SharpSlowdown", "WarningsSent", "CrashSuspected",
+  "HardStopConfirmed", "HardBraking", "SharpSlowdown", "WarningsSent", "CrashSuspected",
   "CrashDriverResponded", "FogWallDetected", "CrashEscalated", "FogRiskUpdated",
 ]);
 
 /**
- * `{ type: "event", event: KohraEvent }`: the plan doesn't pin down KohraEvent's
- * envelope, so accept the raw EventBridge shape ("detail-type" + detail) and
- * the common camelCase variants.
+ * Core sends `{ type: "event", event: KohraEvent }` where KohraEvent is
+ * `{ type, source, time, detail }`. The raw EventBridge shape ("detail-type")
+ * and camelCase `detailType` are accepted too.
  */
 export function parseBusEvent(e: any): BusEvent | null {
   if (!e || typeof e !== "object") return null;

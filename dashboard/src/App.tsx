@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useMemo, useReducer, useRef, useState } from "react";
 import { Authenticator } from "@aws-amplify/ui-react";
 import { authEnabled, config } from "./config";
-import { loadCorridor, type Corridor } from "./corridor";
+import { TOLL_PLAZAS_KM, sharedCorridor } from "./corridor";
 import { useKohraFeed, type LinkStatus } from "./feed";
 import { initialState, reducer, type FeedItem } from "./store";
 import { MapView, type MapHandle } from "./components/MapView";
@@ -43,14 +43,9 @@ function Brand() {
 
 function Console({ userLabel, onSignOut }: { userLabel?: string; onSignOut?: () => void }) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [corridor, setCorridor] = useState<Corridor | null>(null);
-  const [corridorError, setCorridorError] = useState("");
+  const [corridor] = useState(sharedCorridor);
   const [filter, setFilter] = useState<VehicleFilter>("all");
   const mapRef = useRef<MapHandle>(null);
-
-  useEffect(() => {
-    loadCorridor(config.corridorUrl).then(setCorridor).catch((e) => setCorridorError(String(e.message ?? e)));
-  }, []);
 
   const { status, retryInS } = useKohraFeed(dispatch, { wsUrl: config.wsUrl, mock: config.mock, corridor });
 
@@ -80,21 +75,16 @@ function Console({ userLabel, onSignOut }: { userLabel?: string; onSignOut?: () 
           Demo data: this view is playing the built-in scenario, not the live warning network.
         </p>
       )}
-      {corridorError && (
-        <p className="demo-note is-alert" role="alert">
-          The road outline didn't load ({corridorError}). Check that corridor.geojson is in the build.
-        </p>
-      )}
 
       <main className="stage">
         <div className="view">
           <MapView ref={mapRef} corridor={corridor} state={state} vehicles={shown} />
           <div className="strip-wrap">
             <RoadStrip
-              lengthM={corridor?.lengthM ?? 165_000}
+              lengthM={corridor.lengthM}
               state={state}
               vehicles={shown}
-              tollPlazasKm={config.tollPlazasKm}
+              tollPlazasKm={TOLL_PLAZAS_KM}
               onFocus={focus}
             />
           </div>

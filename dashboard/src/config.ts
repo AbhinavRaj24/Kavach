@@ -12,12 +12,6 @@ export const config = {
   mapApiKey: (env.VITE_MAP_API_KEY as string | undefined) || "",
   locationRegion: (env.VITE_LOCATION_REGION as string | undefined) || "ap-south-1",
   mapStyle: (env.VITE_MAP_STYLE as string | undefined) || "Monochrome",
-  corridorUrl: (env.VITE_CORRIDOR_URL as string | undefined) || "/corridor.geojson",
-  /** Part A's tollPlazas, in km. Defaults are approximate placeholders. */
-  tollPlazasKm: ((env.VITE_TOLL_PLAZAS_KM as string | undefined) || "32,98,153")
-    .split(",")
-    .map(Number)
-    .filter((n) => Number.isFinite(n)),
 };
 
 export const authEnabled = Boolean(config.userPoolId && config.userPoolClientId);

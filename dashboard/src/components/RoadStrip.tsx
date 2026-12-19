@@ -113,6 +113,18 @@ export function RoadStrip({ lengthM, state, vehicles, tollPlazasKm, onFocus }: P
         );
       })}
 
+      {/* Braking ahead (stage 1, short-lived) */}
+      {Object.values(state.braking).map((b) => {
+        const l = lane(b.dir);
+        const cx = x(b.chainageM), cy = l.y + l.h / 2;
+        return (
+          <g key={b.hazardId} className="strip-hit" {...activate(() => onFocus({ lon: b.lon, lat: b.lat }))}>
+            <title>{`${b.level === "strong" ? "Hard braking (strong)" : "Hard braking"} at ${km(b.chainageM)} ${towards(b.dir)}`}</title>
+            <polygon className={b.level === "strong" ? "strip-brake strip-brake-strong" : "strip-brake"} points={`${cx},${cy - 7} ${cx + 7},${cy} ${cx},${cy + 7} ${cx - 7},${cy}`} />
+          </g>
+        );
+      })}
+
       {/* Crashes */}
       {Object.values(state.crashes).filter((c) => Number.isFinite(c.chainageM)).map((c) => {
         const l = lane(c.dir);

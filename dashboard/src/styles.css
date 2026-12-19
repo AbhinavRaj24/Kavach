@@ -79,6 +79,8 @@ button { font: inherit; color: inherit; }
 .strip-wall-label { fill: var(--sodium); font-family: var(--sign); font-weight: 600; font-size: 13px; }
 .strip-veh-real { stroke: var(--mist); stroke-width: 1.5; }
 .strip-stop { fill: var(--signal); stroke: var(--night); stroke-width: 1.5; }
+.strip-brake { fill: var(--sodium); stroke: var(--night); stroke-width: 1.5; }
+.strip-brake-strong { fill: var(--signal); }
 .strip-crash-ring { fill: none; stroke: var(--signal); stroke-width: 2; }
 .strip-crash-dot { fill: var(--signal); }
 .strip-crash-driver_ok .strip-crash-ring { stroke: var(--reflector); }
@@ -104,6 +106,10 @@ button { font: inherit; color: inherit; }
 .mk-asking .mk-dot { animation: pulse 1.4s ease-out infinite; }
 .mk-driver_ok .mk-dot { background: var(--reflector); box-shadow: none; }
 .mk-driver_ok .mk-label { color: var(--reflector); }
+.mk-brake .mk-dot { background: var(--sodium); transform: rotate(45deg); border-radius: 2px; }
+.mk-brake .mk-label { color: var(--sodium); }
+.mk-brake-strong .mk-dot { background: var(--signal); }
+.mk-brake-strong .mk-label { color: var(--signal); }
 .mk-wall .mk-dot { background: var(--sodium); width: 12px; height: 12px; }
 .mk-wall .mk-label { color: var(--sodium); }
 

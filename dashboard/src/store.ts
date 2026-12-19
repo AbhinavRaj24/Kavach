@@ -1,7 +1,7 @@
 /** Dashboard state: everything the map, the road strip and the side panel draw. */
 import { km, towards } from "./corridor";
 import type {
-  BusEvent, CrashSuspected, Dir, FogRiskUpdated, FogWallDetected, HardStopConfirmed, VehiclePos, WarningsSent,
+  BusEvent, CrashSuspected, Dir, FogRiskUpdated, FogWallDetected, HardBraking, HardStopConfirmed, VehiclePos, WarningsSent,
 } from "./types";
 
 export type CrashStatus = "asking" | "driver_ok" | "escalated";
@@ -13,6 +13,11 @@ export interface Crash extends CrashSuspected {
 }
 
 export interface Stopped extends HardStopConfirmed {
+  seenAt: number;
+}
+
+/** Stage 1 "braking ahead": short-lived, upgraded to Stopped if the vehicle stops. */
+export interface Braking extends HardBraking {
   seenAt: number;
 }
 
@@ -37,8 +42,11 @@ export interface FeedItem {
 
 export interface State {
   vehicles: VehiclePos[];
+  /** When each vehicle last reported (browser clock). */
+  seenAt: Record<string, number>;
   positionsAt: number;
   stopped: Record<string, Stopped>;
+  braking: Record<string, Braking>;
   crashes: Record<string, Crash>;
   walls: Record<string, Wall>;
   fogRisk: FogRiskUpdated | null;
@@ -48,8 +56,10 @@ export interface State {
 
 export const initialState: State = {
   vehicles: [],
+  seenAt: {},
   positionsAt: 0,
   stopped: {},
+  braking: {},
   crashes: {},
   walls: {},
   fogRisk: null,
@@ -68,6 +78,10 @@ const STOPPED_MAX_MS = 15 * 60 * 1000;
 const CRASH_OK_SHOW_MS = 2 * 60 * 1000;
 const FEED_MAX = 80;
 const MOVING_AGAIN_KMH = 10;
+/** Matches HAZARD_TTL_S.hard_braking in @kohra/shared. */
+const BRAKING_SHOW_MS = 45 * 1000;
+/** Vehicles that haven't reported for this long leave the map (core's own cut-off is 60 s). */
+const VEHICLE_STALE_MS = 60 * 1000;
 
 let feedSeq = 0;
 function addFeed(s: State, item: Omit<FeedItem, "id">): FeedItem[] {
@@ -80,12 +94,29 @@ function onEvent(s: State, e: BusEvent, at: number): State {
   switch (e.type) {
     case "HardStopConfirmed": {
       const d = e.detail;
+      // The vehicle stopped: its "braking ahead" hazard is now a stopped-vehicle hazard.
+      const braking = Object.fromEntries(Object.entries(s.braking).filter(([, b]) => b.vehicleId !== d.vehicleId));
       return {
         ...s,
+        braking,
         stopped: { ...s.stopped, [d.hazardId]: { ...d, seenAt: at } },
         feed: addFeed(s, {
           at, severity: "alert", focus: { lon: d.lon, lat: d.lat },
           text: `Vehicle stopped at ${km(d.chainageM)} ${towards(d.dir)}. Traffic behind it is being warned.`,
+        }),
+      };
+    }
+    case "HardBraking": {
+      const d = e.detail;
+      const known = Boolean(s.braking[d.hazardId]);
+      return {
+        ...s,
+        braking: { ...s.braking, [d.hazardId]: { ...d, seenAt: at } },
+        feed: addFeed(s, {
+          at, severity: "warn", focus: { lon: d.lon, lat: d.lat },
+          text: known
+            ? `Braking at ${km(d.chainageM)} confirmed by another vehicle. Warning upgraded.`
+            : `Hard braking at ${km(d.chainageM)} ${towards(d.dir)} (${d.decelMs2.toFixed(1)} m/s²). Vehicles up to 300 m behind warned.`,
         }),
       };
     }
@@ -184,6 +215,13 @@ export function reducer(s: State, a: Action): State {
     case "reset":
       return initialState;
     case "positions": {
+      // Core sends only the vehicles that changed: merge by vehicleId.
+      const byId = new Map(s.vehicles.map((v) => [v.vehicleId, v]));
+      const seenAt = { ...s.seenAt };
+      for (const v of a.vehicles) {
+        byId.set(v.vehicleId, v);
+        seenAt[v.vehicleId] = a.ts;
+      }
       // A stopped vehicle that is moving again is no longer a hazard.
       const moving = new Set(a.vehicles.filter((v) => v.speedKmh > MOVING_AGAIN_KMH).map((v) => v.vehicleId));
       const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([, h]) => !moving.has(h.vehicleId)));
@@ -195,22 +233,29 @@ export function reducer(s: State, a: Action): State {
           text: `Stopped vehicle at ${km(h.chainageM)} is moving again.`,
         });
       }
-      return { ...s, vehicles: a.vehicles, positionsAt: a.ts, stopped, feed };
+      return { ...s, vehicles: [...byId.values()], seenAt, positionsAt: a.ts, stopped, feed };
     }
     case "event":
       return onEvent(s, a.event, a.at);
     case "expire": {
       const walls = Object.fromEntries(Object.entries(s.walls).filter(([, w]) => a.now - w.seenAt < WALL_ACTIVE_MS));
       const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([, h]) => a.now - h.seenAt < STOPPED_MAX_MS));
+      const braking = Object.fromEntries(Object.entries(s.braking).filter(([, b]) => a.now - b.seenAt < BRAKING_SHOW_MS));
+      const vehicles = s.vehicles.filter((v) => a.now - (s.seenAt[v.vehicleId] ?? 0) < VEHICLE_STALE_MS);
       const crashes = Object.fromEntries(
         Object.entries(s.crashes).filter(([, c]) => !(c.status === "driver_ok" && a.now - c.updatedAt > CRASH_OK_SHOW_MS)),
       );
       if (
         Object.keys(walls).length === Object.keys(s.walls).length &&
         Object.keys(stopped).length === Object.keys(s.stopped).length &&
+        Object.keys(braking).length === Object.keys(s.braking).length &&
+        vehicles.length === s.vehicles.length &&
         Object.keys(crashes).length === Object.keys(s.crashes).length
       ) return s;
-      return { ...s, walls, stopped, crashes };
+      const seenAt = vehicles.length === s.vehicles.length
+        ? s.seenAt
+        : Object.fromEntries(vehicles.map((v) => [v.vehicleId, s.seenAt[v.vehicleId] ?? a.now]));
+      return { ...s, walls, stopped, braking, crashes, vehicles, seenAt };
     }
   }
 }
