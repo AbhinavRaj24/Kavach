@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Dev-only event bus so Part B can be tested before kohra-core is deployed.
+  Every kohra.* event on it is also copied to the CloudWatch log group
+  /aws/events/kohra-bus-dev, so you can see what Part B emits.
+  Deploy kohra-ops with EventBusName=kohra-bus-dev, test, then redeploy
+  kohra-ops with EventBusName=kohra-bus and delete this stack.
+  Never name this bus kohra-bus: that name belongs to kohra-core.
+
+Resources:
+  DevBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: kohra-bus-dev
+
+  DevBusLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/events/kohra-bus-dev
+      RetentionInDays: 3
+
+  DevBusLogPolicy:
+    Type: AWS::Logs::ResourcePolicy
+    Properties:
+      PolicyName: kohra-bus-dev-to-logs
+      PolicyDocument: !Sub |
+        {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": { "Service": ["events.amazonaws.com", "delivery.logs.amazonaws.com"] },
+            "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+            "Resource": "${DevBusLog.Arn}"
+          }]
+        }
+
+  DevBusLogRule:
+    Type: AWS::Events::Rule
+    DependsOn: DevBusLogPolicy
+    Properties:
+      Name: kohra-bus-dev-log-everything
+      EventBusName: !Ref DevBus
+      EventPattern:
+        source: [{ prefix: kohra }]
+      Targets:
+        - Id: logs
+          Arn: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DevBusLog}
+
+Outputs:
+  BusName:
+    Value: !Ref DevBus
+  LogGroup:
+    Value: !Ref DevBusLog
