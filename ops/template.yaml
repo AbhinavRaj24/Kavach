@@ -1,0 +1,66 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Kohra Kavach ops (Part B) - fog walls, crash flow, incidents, dashboard sign-in
+
+# Deploy kohra-core first: it creates the kohra-bus event bus.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 256
+    Timeout: 10
+    LoggingConfig:
+      LogFormat: JSON
+    Tags:
+      project: kohra-kavach
+
+Resources:
+  IncidentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: kohra-incidents
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: incidentId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: incidentId, KeyType: HASH }
+
+  FogWallFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ops-fog-wall
+      CodeUri: dist/fog-wall/
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
+        - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+      Events:
+        Slowdowns:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: kohra-bus
+            Pattern:
+              source: [kohra.core]
+              detail-type: [SharpSlowdown, HardStopConfirmed]
+
+  CrashNotifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ops-crash-notify
+      CodeUri: dist/crash-notify/
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref IncidentsTable }
+        - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+      Events:
+        Crashes:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: kohra-bus
+            Pattern:
+              source: [kohra.core]
+              detail-type: [CrashSuspected]
+
+  # TODO(B): Step Functions state machine for the crash flow, SNS topic(s),
+  #          Cognito user pool + client for the dashboard (write their ids to SSM:
+  #          /kohra/dashboard/userPoolId and /kohra/dashboard/userPoolClientId).

@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Kohra Kavach core (Part A) - event bus, live tables, WebSocket API, warning network
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 512
+    Timeout: 10
+    Tracing: Active
+    LoggingConfig:
+      LogFormat: JSON
+    Tags:
+      project: kohra-kavach
+
+Resources:
+  # ---------- Event bus (shared by all parts) ----------
+  KohraBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: kohra-bus
+
+  # ---------- Tables ----------
+  VehiclesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: kohra-vehicles
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: vehicleId, AttributeType: S }
+        - { AttributeName: dir, AttributeType: N }
+        - { AttributeName: chainageM, AttributeType: N }
+      KeySchema:
+        - { AttributeName: vehicleId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byDir
+          KeySchema:
+            - { AttributeName: dir, KeyType: HASH }
+            - { AttributeName: chainageM, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  HazardsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: kohra-hazards
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: hazardId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: hazardId, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  ConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: kohra-connections
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: connectionId, AttributeType: S }
+        - { AttributeName: role, AttributeType: S }
+      KeySchema:
+        - { AttributeName: connectionId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byRole
+          KeySchema:
+            - { AttributeName: role, KeyType: HASH }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  # ---------- WebSocket API ----------
+  WsApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: kohra-ws
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: "$request.body.action"
+
+  WsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsFunction.Arn}/invocations
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: $connect
+      Target: !Sub integrations/${WsIntegration}
+
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: $disconnect
+      Target: !Sub integrations/${WsIntegration}
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: $default
+      Target: !Sub integrations/${WsIntegration}
+
+  WsStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [ConnectRoute, DisconnectRoute, DefaultRoute]
+    Properties:
+      ApiId: !Ref WsApi
+      StageName: live
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 500
+        ThrottlingRateLimit: 200
+
+  WsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/*
+
+  # ---------- Functions ----------
+  WsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-core-ws
+      CodeUri: dist/ws/
+      Environment:
+        Variables:
+          WS_CALLBACK_URL: !Sub https://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/live
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref VehiclesTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref HazardsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ConnectionsTable }
+        - EventBridgePutEventsPolicy: { EventBusName: !Ref KohraBus }
+        - Statement:
+            - Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/live/POST/@connections/*
+
+  BusRouterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-core-bus-router
+      CodeUri: dist/bus-router/
+      Environment:
+        Variables:
+          WS_CALLBACK_URL: !Sub https://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/live
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref VehiclesTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref HazardsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ConnectionsTable }
+        - Statement:
+            - Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/live/POST/@connections/*
+      Events:
+        AllKohraEvents:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref KohraBus
+            Pattern:
+              source: [{ prefix: "kohra." }]
+
+  # ---------- Config for the other parts ----------
+  WsUrlParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /kohra/wsUrl
+      Type: String
+      Value: !Sub wss://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/live
+
+Outputs:
+  WsUrl:
+    Value: !Sub wss://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/live
+  BusName:
+    Value: !Ref KohraBus

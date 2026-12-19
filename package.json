@@ -1,0 +1,40 @@
+{
+  "name": "kohra-kavach",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "workspaces": [
+    "shared",
+    "core",
+    "driver-app",
+    "simulator",
+    "ops",
+    "dashboard",
+    "ai"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "mock:ws": "npm run mock:ws -w @kohra/shared",
+    "mock:events": "npm run mock:events -w @kohra/shared --",
+    "dev:driver": "npm run dev -w @kohra/driver-app",
+    "dev:sim": "npm run dev -w @kohra/simulator",
+    "dev:dashboard": "npm run dev -w @kohra/dashboard"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.1194.0",
+    "@aws-sdk/client-dynamodb": "^3.1194.0",
+    "@aws-sdk/client-eventbridge": "^3.1194.0",
+    "@aws-sdk/credential-providers": "^3.1194.0",
+    "@aws-sdk/lib-dynamodb": "^3.1194.0",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "ws": "^8.23.4"
+  }
+}

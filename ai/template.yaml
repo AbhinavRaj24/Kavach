@@ -1,0 +1,79 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Kohra Kavach AI (Part C) - fog briefing, forecast feed, voice
+
+# Deploy kohra-core first: it creates the kohra-bus event bus.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 512
+    Timeout: 30
+    LoggingConfig:
+      LogFormat: JSON
+    Tags:
+      project: kohra-kavach
+
+Resources:
+  BriefingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: kohra-briefings
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: cacheKey, AttributeType: S }
+      KeySchema:
+        - { AttributeName: cacheKey, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [POST, OPTIONS]
+        AllowHeaders: [content-type]
+
+  BriefingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ai-briefing
+      CodeUri: dist/briefing/
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref BriefingsTable }
+        - DynamoDBReadPolicy: { TableName: kohra-incidents }
+        # TODO(C): bedrock:InvokeModel and polly:SynthesizeSpeech
+      Events:
+        Post:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /briefing
+            Method: POST
+
+  ForecastFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: kohra-ai-forecast
+      CodeUri: dist/forecast/
+      Policies:
+        - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+      Events:
+        Every30Min:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(30 minutes)
+            State: DISABLED # TODO(C): enable once implemented
+
+  BriefingUrlParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /kohra/briefingUrl
+      Type: String
+      Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/briefing
+
+Outputs:
+  BriefingUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/briefing

@@ -1,0 +1,27 @@
+# Planning and idea docs: never commit
+/*analysis.md
+/making_step_example_by_claude.md
+/team-plan.md
+/notes/
+
+# Dependencies and builds
+node_modules/
+dist/
+build/
+.aws-sam/
+*.tsbuildinfo
+
+# Secrets and local config
+/credentials/
+*accessKeys.csv
+*credentials.csv
+.env
+.env.*
+!.env.example
+samconfig.local.toml
+.claude/settings.local.json
+
+# Editor and OS
+.vscode/
+.idea/
+.DS_Store
