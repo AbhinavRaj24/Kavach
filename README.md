@@ -8,6 +8,8 @@ Built by team Alpha_Beta for WeMakeDevs × AWS Winter Hacks, December 2026.
 
 ## Try it live
 
+Demo video (under 3 minutes): https://youtu.be/TnDNRfuUDxY
+
 | App | Link | What to do |
 |---|---|---|
 | Driver app | https://main.d3h00p21i55ll0.amplifyapp.com | Choose **Demo vehicle** and start a drive. Open it on two phones and tap **Brake hard** on the one in front |
