@@ -58,14 +58,19 @@ Resources:
     Properties:
       FunctionName: kohra-ai-forecast
       CodeUri: dist/forecast/
+      Description: Open-Meteo visibility along the corridor -> forecast#latest + FogRiskUpdated
+      Environment:
+        Variables:
+          BRIEFINGS_TABLE: !Ref BriefingsTable
       Policies:
         - EventBridgePutEventsPolicy: { EventBusName: kohra-bus }
+        - DynamoDBCrudPolicy: { TableName: !Ref BriefingsTable }
       Events:
         Every30Min:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: rate(30 minutes)
-            State: DISABLED # TODO(C): enable once implemented
+            State: ENABLED
 
   BriefingUrlParam:
     Type: AWS::SSM::Parameter

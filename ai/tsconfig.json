@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "aws-lambda"]
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts", "test"]
 }
