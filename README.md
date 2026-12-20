@@ -45,7 +45,7 @@ npm run dev:sim          # http://localhost:5174
 
 The driver app and simulator use the mock unless `VITE_WS_URL` is set. The dashboard plays its own built-in demo scenario when `VITE_WS_URL` is empty (or with `?mock=1`). `scripts/pull-env.sh` writes `.env.local` files pointing at the deployed backend; delete them to go back to the mock.
 
-Tests: `npm test -w @kohra/ops`, `npm test -w @kohra/dashboard`, and against the deployed backend `npm run e2e -w @kohra/core`.
+Tests: `npm test -w @kohra/ops`, `npm test -w @kohra/dashboard`, `npm test -w @kohra/ai`, and against the deployed backend `npm run e2e -w @kohra/core`.
 
 ## Deploy
 
@@ -62,6 +62,14 @@ PATROL_EMAIL=patrol@example.com ./deploy.sh ops   # patrol alerts; confirm the e
 `./deploy.sh ops` keeps the values it was last deployed with unless you set them again: `PATROL_EMAIL`, `ALERTS_FROM_EMAIL` (a verified SES sender for family emails; in the SES sandbox the recipient must be verified too) and `MAP_REFERERS` (sites allowed to use the map key, e.g. `https://main.<id>.amplifyapp.com/*,http://localhost:5175/*`). To test the ops stack on the bus: `npm run test-events -w @kohra/ops -- fogwall` (also `crash`, `crash-ok`).
 
 The dashboard has Cognito sign-in built in. It is off by default so anyone with the link can watch; `DASHBOARD_AUTH=1 ./scripts/pull-env.sh` before `./deploy.sh dashboard` turns it on (create users with `aws cognito-idp admin-create-user`).
+
+## Fog forecast, fog mode and voice
+
+- **Forecast**: every 30 minutes a Lambda in `kohra-ai` gets the hourly visibility forecast for the next 12 hours from [Open-Meteo](https://open-meteo.com) at 17 points along the expressway (one per 10 km). Under 500 m is *dense* and under 200 m *very dense* (IMD calls 200-500 m moderate fog; at expressway speeds both need care). It stores the forecast for the briefing and puts `FogRiskUpdated` on the bus with the current hour.
+- **Fog mode**: core keeps the latest fog risk. When a phone enters a dense stretch for its direction it gets `fog_mode` (spoken: fog mode on, low beam, keep your distance; advice 60 km/h, or 40 in very dense fog), and again when it leaves. The dashboard draws the stretches.
+- **Demo fog**: the real forecast is often clear. `ai/scripts/fog-demo.sh 40 55 120` lays a fog bank from km 40 to 55 with 120 m visibility over it for 2 hours (`ai/scripts/fog-demo.sh clear` removes it).
+- **Voice pack**: every spoken warning is recorded once with Amazon Polly (neural voice Kajal, Hindi and Indian English) into `shared/voice`: `npm run voice-pack -w @kohra/ai`. The driver app plays these clips and falls back to the browser's speech for anything missing.
+- **Briefing** (in progress): the driver app's start screen asks `POST /briefing` for a spoken pre-trip fog briefing (Bedrock, with guardrails).
 
 ## Demo scenes (simulator)
 
