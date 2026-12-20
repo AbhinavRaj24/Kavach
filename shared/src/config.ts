@@ -1,5 +1,5 @@
 /** Fixed names and thresholds shared by every part. Changes go through Part A. */
-import type { WarnLevel } from "./types";
+import type { FogRisk, WarnLevel } from "./types";
 
 export const AWS_REGION = "ap-south-1";
 export const AWS_PROFILE = "kohra";
@@ -15,9 +15,14 @@ export const TABLES = {
   connections: "kohra-connections",
   /** B: crashes and fog walls, kept for history. PK incidentId */
   incidents: "kohra-incidents",
-  /** C: briefing cache. PK cacheKey */
+  /** C: briefing cache, plus the latest forecast (cacheKey FORECAST_ITEM_KEY). PK cacheKey */
   briefings: "kohra-briefings",
+  /** A: the fog risk now in force, from the last FogRiskUpdated (one item, id "current"). PK id */
+  fogRisk: "kohra-fogrisk",
 } as const;
+
+/** The forecast job's hourly forecast in the briefings table (shape: ForecastItem). */
+export const FORECAST_ITEM_KEY = "forecast#latest";
 
 /** SSM Parameter Store keys. Each stack writes its own. */
 export const SSM = {
@@ -99,6 +104,7 @@ export const VOICE_KEYS: string[] = [
   "slow_to_30",
   "fog_mode_on",
   "fog_mode_off",
+  "kavach_on",
   "are_you_ok",
   "help_notified",
 ];
@@ -120,3 +126,21 @@ export function voiceKeyFor(hazard: keyof typeof WARN_STEPS_M, distanceM: number
 
 /** How long each kind of hazard stays active, in seconds, unless cleared sooner. */
 export const HAZARD_TTL_S = { stopped_vehicle: 15 * 60, crash: 30 * 60, fog_wall: 10 * 60, hard_braking: 45 } as const;
+
+/**
+ * Fog risk from forecast visibility. IMD calls 200-500 m "moderate" and under 200 m "dense"
+ * fog; at expressway speeds both need fog mode, so "dense" starts at 500 m here.
+ */
+export const FOG = {
+  denseBelowM: 500,
+  veryDenseBelowM: 200,
+  /** The forecast samples the corridor every this many metres. */
+  sampleEveryM: 10_000,
+  /** Speed advice in fog mode. */
+  denseKmh: 60,
+  veryDenseKmh: 40,
+} as const;
+
+export function riskFor(visibilityM: number): FogRisk {
+  return visibilityM < FOG.veryDenseBelowM ? "very_dense" : visibilityM < FOG.denseBelowM ? "dense" : "low";
+}

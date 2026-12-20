@@ -138,11 +138,20 @@ export interface CrashCheckMsg {
   crashId: string;
 }
 
+/**
+ * The vehicle entered (on) or left (off) a stretch with dense fog forecast. Voice keys
+ * `fog_mode_on` / `fog_mode_off`. The stretch fields are set when on.
+ */
 export interface FogModeMsg {
   type: "fog_mode";
   vehicleId: string;
   on: boolean;
   reason: string;
+  fromM?: number;
+  toM?: number;
+  visibilityM?: number;
+  risk?: FogRisk;
+  suggestedKmh?: number;
 }
 
 /** The driver didn't answer the crash check: patrol (and family) have been emailed. Voice key `help_notified`. */
@@ -313,6 +322,21 @@ export interface FogRiskSegment {
   toM: number;
   visibilityM: number;
   risk: FogRisk;
+}
+
+/**
+ * Part C: the forecast job's output, one item in the briefings table under FORECAST_ITEM_KEY.
+ * The briefing reads it; FogRiskUpdated carries only the current hour.
+ */
+export interface ForecastItem {
+  cacheKey: string;
+  /** epoch ms */
+  generatedAt: number;
+  /** "open-meteo", "open-meteo+demo" or "demo" (Open-Meteo unreachable) */
+  source: string;
+  /** next 12 hours; t = start of the hour, epoch ms. Stretches without data have no segment. */
+  hours: { t: number; segments: FogRiskSegment[] }[];
+  ttl: number;
 }
 
 export type EventType = keyof EventDetails;
