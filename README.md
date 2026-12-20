@@ -16,7 +16,7 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
                                                EventBridge (kohra-bus)
                                     ┌───────────────────┼────────────────────┐
                                     ▼                   ▼                    ▼
-                           fog-wall detector  crash flow (Step Functions,  fog briefing (Bedrock, Polly)
+                           fog-wall detector  crash flow (Step Functions,  fog forecast + briefing (Polly)
                                                   SNS patrol, SES family)
                                     └──────────── patrol & fleet dashboard ──┘
 ```
@@ -29,7 +29,7 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
 | `simulator/` | Virtual vehicles on the expressway: scripted demo scenes, with and without the app side by side |
 | `ops/` | Fog-wall detection, crash flow, incidents, dashboard sign-in and map key (SAM stack `kohra-ops`) |
 | `dashboard/` | Patrol and fleet control room: Amazon Location map, road strip, live event feed |
-| `ai/` | Fog forecast, Bedrock briefing, Polly voice pack (SAM stack `kohra-ai`) |
+| `ai/` | Fog forecast, pre-trip briefing, Polly voice pack (SAM stack `kohra-ai`) |
 
 ## Run it locally
 
@@ -69,7 +69,7 @@ The dashboard has Cognito sign-in built in. It is off by default so anyone with 
 - **Fog mode**: core keeps the latest fog risk. When a phone enters a dense stretch for its direction it gets `fog_mode` (spoken: fog mode on, low beam, keep your distance; advice 60 km/h, or 40 in very dense fog), and again when it leaves. The dashboard draws the stretches.
 - **Demo fog**: the real forecast is often clear. `ai/scripts/fog-demo.sh 40 55 120` lays a fog bank from km 40 to 55 with 120 m visibility over it for 2 hours (`ai/scripts/fog-demo.sh clear` removes it).
 - **Voice pack**: every spoken warning is recorded once with Amazon Polly (neural voice Kajal, Hindi and Indian English) into `shared/voice`: `npm run voice-pack -w @kohra/ai`. The driver app plays these clips and falls back to the browser's speech for anything missing.
-- **Briefing** (in progress): the driver app's start screen asks `POST /briefing` for a spoken pre-trip fog briefing (Bedrock, with guardrails).
+- **Pre-trip briefing**: on the driver app's start screen, pick a direction and when you'll leave (now, or in 1-3 hours). `POST /briefing` answers with about five sentences in Hindi or English, read out by Polly: where dense fog is forecast along your route, the worst stretch and its speed, fog walls and crashes reported on that side of the road in the last 24 hours, whether leaving later would mean less fog, and fog-driving advice. It is built from the data by rules, not generated: every sentence lists the forecast stretches, forecast hours or incident ids it came from (`sources`), and a check rejects any briefing that calls a road safe or clear or cites something the data doesn't contain. Responses are cached per direction, language, half hour, forecast run and newest incident.
 
 ## Demo scenes (simulator)
 
