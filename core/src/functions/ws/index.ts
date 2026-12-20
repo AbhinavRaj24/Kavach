@@ -9,6 +9,7 @@ import { dirFromHeading, dirFromMovement, nearTollPlaza, toChainage } from "@koh
 import { ddb, emit, ttlIn } from "../../lib/aws";
 import { sendTo, toDashboards, type ConnectionItem } from "../../lib/clients";
 import { clearVehicleHazards, createHazard, duplicateNear, onAck, onPositions } from "../../lib/engine";
+import { currentFogRisk, denseFogAt, fogKey, fogModeMsg } from "../../lib/fog";
 
 const ok: APIGatewayProxyResultV2 = { statusCode: 200 };
 
@@ -43,13 +44,22 @@ export async function handler(event: APIGatewayProxyWebsocketEventV2): Promise<A
           new UpdateCommand({
             TableName: TABLES.vehicles,
             Key: { vehicleId: msg.vehicleId },
-            UpdateExpression: "SET connectionId = :c, kind = :k, lang = :l, emergencyEmail = :e, sim = :s, #ttl = :t",
+            // REMOVE fogKey: a (re)joining phone is told about fog mode again on its next fix.
+            UpdateExpression: "SET connectionId = :c, kind = :k, lang = :l, emergencyEmail = :e, sim = :s, #ttl = :t REMOVE fogKey",
             ExpressionAttributeNames: { "#ttl": "ttl" },
             ExpressionAttributeValues: { ":c": connectionId, ":k": msg.kind ?? "car", ":l": msg.lang ?? "hi", ":e": msg.emergencyEmail ?? null, ":s": false, ":t": ttlIn(1800) },
           }),
         );
       }
       await reply(connectionId, { type: "joined", role: msg.role, vehicleId: msg.vehicleId, serverTs: Date.now() });
+      if (msg.role === "dashboard") {
+        // The forecast runs every 30 min: hand a new dashboard the one in force now.
+        const risk = await currentFogRisk();
+        if (risk) {
+          const detail = { validUntil: risk.validUntil, segments: risk.segments };
+          await reply(connectionId, { type: "event", event: { type: "FogRiskUpdated", source: "kohra.ai", time: new Date(risk.updatedAt).toISOString(), detail } });
+        }
+      }
       break;
     }
 
@@ -198,12 +208,18 @@ async function savePosition(f: PositionFix, connectionId: string, sim: boolean):
   const slowed = peakKmh - f.speedKmh >= RULES.sharpSlowdownDropKmh && (!lastSlowdownTs || f.ts - lastSlowdownTs > SLOWDOWN_COOLDOWN_MS);
   if (slowed) lastSlowdownTs = f.ts;
 
+  // Fog mode (phones only): tell the vehicle when it enters, leaves or changes a dense-fog stretch.
+  const prevFog = prev?.fogKey as string | undefined;
+  const fog = sim ? undefined : denseFogAt(await currentFogRisk(), dir, chainageM);
+  const nextFog = fogKey(fog);
+
   await ddb.send(
     new PutCommand({
       TableName: TABLES.vehicles,
-      Item: { ...prev, ...state, connectionId, seenAt: Date.now(), peakKmh, peakTs, lastSlowdownTs, ttl: ttlIn(1800) },
+      Item: { ...prev, ...state, connectionId, seenAt: Date.now(), peakKmh, peakTs, lastSlowdownTs, fogKey: nextFog, ttl: ttlIn(1800) },
     }),
   );
+  if (!sim && nextFog !== prevFog) await sendTo(connectionId, fogModeMsg(f.vehicleId, fog));
 
   if (slowed && !nearTollPlaza(chainageM, RULES.tollExclusionM)) {
     await emit("SharpSlowdown", { vehicleId: f.vehicleId, ts: f.ts, lat: f.lat, lon: f.lon, chainageM: state.chainageM, dir, fromKmh: Math.round(peakKmh), toKmh: Math.round(f.speedKmh) });

@@ -4,12 +4,14 @@
  * - SendToVehicle: delivers the message to that vehicle.
  * - FogWallDetected: becomes a hazard; traffic up to 3 km behind the wall is warned.
  * - CrashEscalated: tells the crashed vehicle that help has been notified.
+ * - FogRiskUpdated: stored as the fog risk in force; position fixes then switch fog mode.
  */
 import type { EventBridgeEvent } from "aws-lambda";
 import type { EventDetails, EventType, KohraEvent } from "@kohra/shared";
 import { fromChainage } from "@kohra/shared/corridor";
 import { toDashboards, toVehicle } from "../../lib/clients";
 import { createHazard } from "../../lib/engine";
+import { saveFogRisk } from "../../lib/fog";
 
 export async function handler(event: EventBridgeEvent<EventType, EventDetails[EventType]>): Promise<void> {
   const receivedAt = Date.now();
@@ -37,6 +39,9 @@ export async function handler(event: EventBridgeEvent<EventType, EventDetails[Ev
       );
       break;
     }
+    case "FogRiskUpdated":
+      tasks.push(saveFogRisk(kohraEvent.detail));
+      break;
   }
   const results = await Promise.allSettled(tasks);
   for (const r of results) if (r.status === "rejected") console.error(r.reason);

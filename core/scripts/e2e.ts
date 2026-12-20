@@ -13,8 +13,8 @@ import { readFileSync } from "node:fs";
 import { PutEventsCommand, EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { fromIni } from "@aws-sdk/credential-providers";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DeleteCommand, DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
-import { AWS_PROFILE, AWS_REGION, BUS_NAME, TABLES, type Dir, type PositionFix, type ServerMsg, type WarningMsg } from "@kohra/shared";
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { AWS_PROFILE, AWS_REGION, BUS_NAME, TABLES, type Dir, type FogModeMsg, type PositionFix, type ServerMsg, type WarningMsg } from "@kohra/shared";
 import { fromChainage } from "@kohra/shared/corridor";
 
 const WS_URL =
@@ -190,7 +190,7 @@ await sleep(1500);
 const sf = warningsFor(sim.inbox, "sf");
 check("very hard braking alone is strong", sf[0]?.level === "strong", sf.map((w) => `${w.voiceKey}/${w.level}`).join(", "));
 
-// 7. Crash flow through ops (Step Functions): crash_check, no answer, help_notified after ~20 s
+// 7b. Crash flow through ops (Step Functions): crash_check, no answer, help_notified after ~20 s
 const C = 88000;
 batch([fix("cr", C, 1, 70)]);
 await sleep(1200);
@@ -204,6 +204,62 @@ for (let i = 0; i < 40 && !crashMsg("help_notified"); i++) await sleep(1000);
 const hn = crashMsg("help_notified");
 check("no answer -> help notified after the 20 s check", !!hn && Date.now() - tc >= 20000, hn && hn.type === "help_notified" ? `${Math.round((Date.now() - tc) / 1000)} s, ${hn.notified.join(", ")}` : "");
 check("dashboard got CrashEscalated", dash.inbox.some((m) => m.type === "event" && m.event.type === "CrashEscalated" && m.event.detail.vehicleId === id("cr")));
+
+// 8. Fog mode: a phone inside a dense-fog stretch of the forecast is told on entry, change and exit
+const FOG_FROM = 95000;
+const savedFog = (await ddb.send(new GetCommand({ TableName: TABLES.fogRisk, Key: { id: "current" } }))).Item;
+const phone = new WebSocket(WS_URL!);
+const phoneInbox: ServerMsg[] = [];
+phone.on("message", (m) => phoneInbox.push(JSON.parse(String(m))));
+await new Promise((r) => phone.on("open", r));
+for (const name of ["fog", "fogopp"]) phone.send(JSON.stringify({ action: "join", role: "vehicle", vehicleId: id(name), kind: "car", lang: "en" }));
+await sleep(800);
+const pos = (name: string, m: number, dir: Dir) => phone.send(JSON.stringify({ action: "pos", ...fix(name, m, dir, 70) }));
+const fogMsgs = (name: string) => phoneInbox.filter((m): m is FogModeMsg => m.type === "fog_mode" && m.vehicleId === id(name));
+pos("fog", FOG_FROM - 2000, 1);
+await sleep(800);
+await eb.send(
+  new PutEventsCommand({
+    Entries: [
+      {
+        EventBusName: BUS_NAME,
+        Source: "kohra.ai",
+        DetailType: "FogRiskUpdated",
+        Detail: JSON.stringify({
+          validUntil: Date.now() + 120_000,
+          segments: [
+            { dir: 1, fromM: FOG_FROM, toM: FOG_FROM + 5000, visibilityM: 300, risk: "dense" },
+            { dir: 1, fromM: FOG_FROM + 5000, toM: FOG_FROM + 8000, visibilityM: 120, risk: "very_dense" },
+          ],
+        }),
+      },
+    ],
+  }),
+);
+await sleep(11_000); // core caches the fog risk for 10 s
+pos("fog", FOG_FROM + 1000, 1);
+pos("fogopp", FOG_FROM + 1000, -1);
+await sleep(1200);
+pos("fog", FOG_FROM + 1100, 1);
+await sleep(1200);
+const onMsgs = fogMsgs("fog");
+check("fog mode on entering a dense stretch, once", onMsgs.length === 1 && onMsgs[0]!.on && onMsgs[0]!.risk === "dense" && onMsgs[0]!.suggestedKmh === 60, onMsgs.map((m) => m.reason).join(" | "));
+check("no fog mode on the other carriageway", fogMsgs("fogopp").length === 0);
+pos("fog", FOG_FROM + 6000, 1);
+await sleep(1200);
+pos("fog", FOG_FROM + 9000, 1);
+await sleep(1200);
+const seq = fogMsgs("fog").map((m) => (m.on ? m.risk : "off"));
+check("fog mode follows the stretch: dense, very dense, off", JSON.stringify(seq) === JSON.stringify(["dense", "very_dense", "off"]), seq.join(", "));
+const dash2 = await connect("dashboard");
+await sleep(500);
+const fr = dash2.inbox.find((m) => m.type === "event" && m.event.type === "FogRiskUpdated");
+check("a new dashboard gets the fog risk in force", !!fr && fr.type === "event" && fr.event.type === "FogRiskUpdated" && fr.event.detail.segments.length === 2);
+dash2.ws.close();
+phone.close();
+// Put back the real forecast's fog risk.
+if (savedFog) await ddb.send(new PutCommand({ TableName: TABLES.fogRisk, Item: savedFog }));
+else await ddb.send(new DeleteCommand({ TableName: TABLES.fogRisk, Key: { id: "current" } }));
 
 sim.ws.close();
 dash.ws.close();
