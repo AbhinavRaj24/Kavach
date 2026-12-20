@@ -264,6 +264,8 @@ function Briefing({ lang, dir: initialDir }: { lang: Lang; dir: Dir }) {
 function Drive({ setup }: { setup: Setup }) {
   const { lang, demo, emergencyEmail } = setup;
   const [status, setStatus] = useState("connecting");
+  // A GPS error shows until the next good fix, then the connection status is back.
+  const [gpsError, setGpsError] = useState<string>();
   const [speed, setSpeed] = useState(0);
   const [warning, setWarning] = useState<WarningMsg>();
   /** Fog mode: inside a stretch with dense fog forecast (Part C forecast, switched by core). */
@@ -384,6 +386,7 @@ function Drive({ setup }: { setup: Setup }) {
       const watch = navigator.geolocation.watchPosition(
         (p) => {
           const { latitude: lat, longitude: lon, speed: ms, heading, accuracy } = p.coords;
+          setGpsError(undefined);
           if (ms !== null) {
             sample(p.timestamp, lat, lon, Math.max(0, ms * 3.6), heading ?? undefined, accuracy, true);
           } else {
@@ -393,7 +396,7 @@ function Drive({ setup }: { setup: Setup }) {
             sample(p.timestamp, lat, lon, kmh, heading ?? undefined, accuracy, false);
           }
         },
-        (err) => setStatus(`GPS: ${err.message}`),
+        (err) => setGpsError(err.message || "no signal"),
         { enableHighAccuracy: true, maximumAge: 0 },
       );
       cleanups.push(() => navigator.geolocation.clearWatch(watch));
@@ -419,8 +422,8 @@ function Drive({ setup }: { setup: Setup }) {
   const v = sim.current;
   return (
     <main style={{ ...styles.main, background: crashId ? "#5a3a00" : help ? "#3a1d5a" : warning ? colour(warning) : fog ? "#1d3047" : colour() }}>
-      <div style={{ opacity: 0.6, fontSize: 14 }}>
-        {status} · {speed.toFixed(0)} km/h{demo ? ` · demo at km ${(v.chainageM / 1000).toFixed(2)}` : ""}
+      <div style={{ opacity: 0.8, fontSize: 20 }}>
+        {gpsError ? `GPS: ${gpsError}` : status} · {speed.toFixed(0)} km/h{demo ? ` · demo at km ${(v.chainageM / 1000).toFixed(2)}` : ""}
       </div>
       {fog && (
         <div style={{ border: "1px solid #6f9ccf", borderRadius: 10, padding: "8px 14px", fontSize: 17, maxWidth: 380 }}>
