@@ -28,6 +28,21 @@ Resources:
         - { AttributeName: cacheKey, KeyType: HASH }
       TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
 
+  # Briefing audio (Polly MP3s), served by presigned links, kept for a day.
+  BriefingAudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-briefings, Status: Enabled, ExpirationInDays: 1 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - { Key: project, Value: kohra-kavach }
+
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -41,10 +56,20 @@ Resources:
     Properties:
       FunctionName: kohra-ai-briefing
       CodeUri: dist/briefing/
+      Description: Pre-trip fog briefing from the forecast and recent incidents, read out by Polly
+      Environment:
+        Variables:
+          BRIEFINGS_TABLE: !Ref BriefingsTable
+          INCIDENTS_TABLE: kohra-incidents
+          AUDIO_BUCKET: !Ref BriefingAudioBucket
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref BriefingsTable }
         - DynamoDBReadPolicy: { TableName: kohra-incidents }
-        # TODO(C): bedrock:InvokeModel and polly:SynthesizeSpeech
+        - S3CrudPolicy: { BucketName: !Ref BriefingAudioBucket }
+        - Statement:
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
       Events:
         Post:
           Type: HttpApi
