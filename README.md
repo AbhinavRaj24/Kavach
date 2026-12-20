@@ -95,7 +95,30 @@ Each run uses the next free stretch of the expressway, so retakes don't meet haz
 
 ## Testing on phones
 
-Open the driver app on each phone and choose **Demo vehicle**: the phone becomes a virtual vehicle on the expressway, at the km and speed you pick, reacting to warnings like a real driver. Put one phone ahead of the others and tap **Brake hard**. Shortcut: `?demo&km=61.5&kmh=70&lang=en`.
+Open the driver app (https://main.d3h00p21i55ll0.amplifyapp.com) on each phone. On the start screen:
+
+- **Language**: हिन्दी or English, for the voice and the screen.
+- **Mode**:
+  - **Real GPS** uses the phone's own position and speed, for a real drive.
+  - **Demo vehicle** makes the phone a virtual vehicle on the expressway at the km, speed and direction you pick. It reacts to warnings like a real driver, so you can test at a desk.
+- **Family email for crash alerts** (optional): who is emailed with the patrol if you don't answer after a crash.
+- **Before you leave: fog briefing**: pick a direction and when you'll leave (now, or in 1-3 hours), then tap **Get briefing** to hear it.
+
+Tap **Start drive**. The phone says "Kohra Kavach is on". The top line shows the connection and speed (`connected · 70 km/h`), or the GPS error if there is no fix. After that the driver doesn't touch anything: warnings are spoken, with the distance in large type.
+
+**Stopped vehicle**:
+1. Start two or more phones as demo vehicles, the first one a little ahead (e.g. km 61.5 and 60.5).
+2. Tap **Brake hard** on the front phone. The phones behind are warned within a second and again as they close in.
+3. **Drive on** moves it off again, and the phones behind stop being warned about it.
+
+Shortcut: `?demo&km=61.5&kmh=70&lang=en`.
+
+**Crash**:
+1. After **Start drive**, drop the phone firmly onto a pillow or bed (over 4 g).
+2. The screen asks **"Are you OK?"** with a 20-second countdown. Tap **I'm OK** to cancel.
+3. Or let it run out: the highway patrol (and the family email, if given) is emailed the location, and the phone says help has been notified.
+
+**Fog mode**: lay demo fog over a stretch (`ai/scripts/fog-demo.sh 40 55 120`) and drive a demo vehicle into it from km 38.
 
 ## How a warning is triggered
 
