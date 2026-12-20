@@ -12,12 +12,13 @@
  * stage 1 "braking ahead", stage 2 "vehicle stopped". The accelerometer is used only for crashes.
  */
 import { useEffect, useRef, useState } from "react";
-import { MOCK_WS_URL, type ClientMsg, type Dir, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
+import { MOCK_WS_URL, type BriefingResponse, type ClientMsg, type Dir, type FogModeMsg, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
 import { corridor, fromChainage, haversineM } from "@kohra/shared/corridor";
 import { CrashDetector, StopDetector } from "@kohra/shared/detect";
 import { step, type SimVehicle } from "@kohra/shared/traffic";
 
 const WS_URL: string = import.meta.env.VITE_WS_URL || MOCK_WS_URL;
+const BRIEFING_URL: string | undefined = import.meta.env.VITE_BRIEFING_URL || undefined;
 const params = new URLSearchParams(location.search);
 
 function vehicleId(demo: boolean): string {
@@ -116,7 +117,7 @@ export function App() {
     audio.play().catch(() => undefined);
     if (setup.emergencyEmail) localStorage.setItem(EMAIL_KEY, setup.emergencyEmail.trim());
     else localStorage.removeItem(EMAIL_KEY);
-    say("fog_mode_on", setup.lang, setup.lang === "hi" ? "कोहरा कवच चालू" : "Kohra Kavach is on");
+    say("kavach_on", setup.lang, setup.lang === "hi" ? "कोहरा कवच चालू है।" : "Kohra Kavach is on.");
     setStarted(true);
   }
 
@@ -178,7 +179,85 @@ function SetupScreen({ setup, onChange, onStart }: { setup: Setup; onChange: (s:
       <button style={styles.big} onClick={onStart}>
         Start drive
       </button>
+      <Briefing lang={setup.lang} dir={setup.dir} />
     </main>
+  );
+}
+
+/* ---------------- pre-trip briefing (Part C: POST /briefing) ---------------- */
+
+const LEAVE_IN_H = [0, 1, 2, 3];
+
+function Briefing({ lang, dir: initialDir }: { lang: Lang; dir: Dir }) {
+  const [dir, setDir] = useState<Dir>(initialDir);
+  const [leaveInH, setLeaveInH] = useState(0);
+  const [state, setState] = useState<{ status: "idle" | "loading" | "done" | "error"; brief?: BriefingResponse; error?: string }>({ status: "idle" });
+  const hi = lang === "hi";
+  if (!BRIEFING_URL) return null;
+
+  async function load() {
+    setState({ status: "loading" });
+    try {
+      const res = await fetch(BRIEFING_URL!, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dir, departAt: Date.now() + leaveInH * 3600_000, lang }),
+      });
+      if (!res.ok) throw new Error(res.status === 501 ? (hi ? "ब्रीफ़िंग जल्द आ रही है" : "The briefing service is being set up") : `HTTP ${res.status}`);
+      const brief = (await res.json()) as BriefingResponse;
+      setState({ status: "done", brief });
+      if (brief.audioUrl) {
+        audio.src = brief.audioUrl;
+        audio.play().catch(() => undefined);
+      }
+    } catch (e) {
+      setState({ status: "error", error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  const dense = (state.brief?.segments ?? []).filter((x) => x.risk !== "low" && x.dir === dir);
+  return (
+    <section style={{ border: "1px solid #444", borderRadius: 12, padding: 16, maxWidth: 420, width: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ fontSize: 20, fontWeight: 700 }}>{hi ? "निकलने से पहले: कोहरे की जानकारी" : "Before you leave: fog briefing"}</div>
+      <div style={styles.row}>
+        <button style={dir === 1 ? styles.on : styles.off} onClick={() => setDir(1)}>
+          {hi ? "आगरा की ओर" : "To Agra"}
+        </button>
+        <button style={dir === -1 ? styles.on : styles.off} onClick={() => setDir(-1)}>
+          {hi ? "ग्रेटर नोएडा की ओर" : "To Greater Noida"}
+        </button>
+      </div>
+      <div style={{ ...styles.row, flexWrap: "wrap" }}>
+        {LEAVE_IN_H.map((h) => (
+          <button key={h} style={{ ...(leaveInH === h ? styles.on : styles.off), fontSize: 15, padding: "6px 12px" }} onClick={() => setLeaveInH(h)}>
+            {h === 0 ? (hi ? "अभी" : "Now") : hi ? `${h} घंटे बाद` : `In ${h} h`}
+          </button>
+        ))}
+      </div>
+      <button style={{ ...styles.on, fontSize: 18 }} onClick={load} disabled={state.status === "loading"}>
+        {state.status === "loading" ? (hi ? "ला रहे हैं…" : "Getting briefing…") : hi ? "ब्रीफ़िंग सुनें" : "Get briefing"}
+      </button>
+      {state.status === "error" && <div style={{ fontSize: 15, color: "#f9a" }}>{state.error}</div>}
+      {state.brief && (
+        <>
+          <div style={{ fontSize: 17, textAlign: "left", lineHeight: 1.45 }}>{state.brief.text}</div>
+          {dense.length > 0 && (
+            <ul style={{ textAlign: "left", fontSize: 15, margin: 0, paddingLeft: 20 }}>
+              {dense.map((x) => (
+                <li key={`${x.fromM}-${x.toM}`}>
+                  km {Math.round(x.fromM / 1000)}–{Math.round(x.toM / 1000)}: {x.risk === "very_dense" ? (hi ? "बहुत घना कोहरा" : "very dense fog") : hi ? "घना कोहरा" : "dense fog"}, ~{x.visibilityM} m
+                </li>
+              ))}
+            </ul>
+          )}
+          {state.brief.audioUrl && (
+            <button style={{ ...styles.off, fontSize: 15 }} onClick={() => { audio.src = state.brief!.audioUrl!; audio.play().catch(() => undefined); }}>
+              {hi ? "फिर से सुनें" : "Play again"}
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -187,6 +266,8 @@ function Drive({ setup }: { setup: Setup }) {
   const [status, setStatus] = useState("connecting");
   const [speed, setSpeed] = useState(0);
   const [warning, setWarning] = useState<WarningMsg>();
+  /** Fog mode: inside a stretch with dense fog forecast (Part C forecast, switched by core). */
+  const [fog, setFog] = useState<FogModeMsg>();
   const [crashId, setCrashId] = useState<string>();
   /** Escalated crash: patrol (and family) were emailed because nobody answered "Are you OK?". */
   const [help, setHelp] = useState<{ crashId: string; notified: string[] }>();
@@ -264,6 +345,16 @@ function Drive({ setup }: { setup: Setup }) {
             v.warnedForS = 0;
           }
         }
+      } else if (m.type === "fog_mode") {
+        setFog(m.on ? m : undefined);
+        if (demo && m.on && m.suggestedKmh && m.fromM !== undefined && m.toM !== undefined) {
+          // The virtual driver follows the fog mode advice until the end of the stretch.
+          const v = sim.current;
+          v.slowToKmh = m.suggestedKmh;
+          v.slowUntilM = v.dir === 1 ? m.toM : m.fromM;
+        }
+        if (m.on) say("fog_mode_on", lang, lang === "hi" ? "घने कोहरे का इलाका। फ़ॉग मोड चालू। लो बीम जलाएँ, दूरी बनाए रखें।" : "Dense fog stretch. Fog mode on. Low beam, keep your distance.");
+        else say("fog_mode_off", lang, lang === "hi" ? "कोहरे का इलाका ख़त्म। फ़ॉग मोड बंद। सावधान रहें।" : "Leaving the fog stretch. Fog mode off. Stay alert.");
       } else if (m.type === "crash_check") {
         setCrashId(m.crashId);
         say("are_you_ok", lang, lang === "hi" ? "क्या आप ठीक हैं? ठीक हैं तो बटन दबाएँ।" : "Are you OK? Tap the button if you are.");
@@ -327,10 +418,21 @@ function Drive({ setup }: { setup: Setup }) {
 
   const v = sim.current;
   return (
-    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : help ? "#3a1d5a" : colour(warning) }}>
+    <main style={{ ...styles.main, background: crashId ? "#5a3a00" : help ? "#3a1d5a" : warning ? colour(warning) : fog ? "#1d3047" : colour() }}>
       <div style={{ opacity: 0.6, fontSize: 14 }}>
         {status} · {speed.toFixed(0)} km/h{demo ? ` · demo at km ${(v.chainageM / 1000).toFixed(2)}` : ""}
       </div>
+      {fog && (
+        <div style={{ border: "1px solid #6f9ccf", borderRadius: 10, padding: "8px 14px", fontSize: 17, maxWidth: 380 }}>
+          <div style={{ fontWeight: 700 }}>{lang === "hi" ? "फ़ॉग मोड चालू" : "Fog mode on"}</div>
+          <div style={{ fontSize: 15, opacity: 0.9 }}>
+            {lang === "hi"
+              ? `${fog.risk === "very_dense" ? "बहुत घना" : "घना"} कोहरा, km ${Math.round((fog.fromM ?? 0) / 1000)}–${Math.round((fog.toM ?? 0) / 1000)}, दृश्यता ~${fog.visibilityM} m`
+              : `${fog.risk === "very_dense" ? "Very dense" : "Dense"} fog forecast, km ${Math.round((fog.fromM ?? 0) / 1000)}–${Math.round((fog.toM ?? 0) / 1000)}, visibility ~${fog.visibilityM} m`}
+            {fog.suggestedKmh ? (lang === "hi" ? ` · ${fog.suggestedKmh} से कम रखें` : ` · keep under ${fog.suggestedKmh} km/h`) : ""}
+          </div>
+        </div>
+      )}
       {warning ? (
         <>
           <div style={{ fontSize: 112, fontWeight: 800, lineHeight: 1 }}>{warning.distanceM} m</div>
