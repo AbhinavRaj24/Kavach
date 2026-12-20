@@ -223,9 +223,11 @@ export function reducer(s: State, a: Action): State {
         seenAt[v.vehicleId] = a.ts;
       }
       // A stopped vehicle that is moving again is no longer a hazard.
-      const moving = new Set(a.vehicles.filter((v) => v.speedKmh > MOVING_AGAIN_KMH).map((v) => v.vehicleId));
-      const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([, h]) => !moving.has(h.vehicleId)));
-      const cleared = Object.values(s.stopped).filter((h) => moving.has(h.vehicleId));
+      // Only fixes taken after the stop count: the last fix before it can arrive just after the event.
+      const movingSince = new Map(a.vehicles.filter((v) => v.speedKmh > MOVING_AGAIN_KMH).map((v) => [v.vehicleId, v.ts]));
+      const movedOff = (h: Stopped) => (movingSince.get(h.vehicleId) ?? -Infinity) > h.ts;
+      const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([, h]) => !movedOff(h)));
+      const cleared = Object.values(s.stopped).filter(movedOff);
       let feed = s.feed;
       for (const h of cleared) {
         feed = addFeed({ ...s, feed }, {

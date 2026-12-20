@@ -53,6 +53,16 @@ describe("store", () => {
     expect(Object.keys(s.stopped)).toEqual([]);
   });
 
+  it("keeps a stopped vehicle when a fix from before the stop arrives late", () => {
+    let s = reducer(initialState, {
+      type: "event", at: 1,
+      event: { type: "HardStopConfirmed", detail: { hazardId: "h1", vehicleId: "v1", ts: 5000, lat: 27.4, lon: 77.8, chainageM: 1000, dir: 1, speedBeforeKmh: 60 } },
+    });
+    s = reducer(s, { type: "positions", ts: 2, vehicles: [{ vehicleId: "v1", kind: "car", sim: false, lat: 0, lon: 0, chainageM: 995, dir: 1, speedKmh: 25, ts: 4200 }] });
+    expect(Object.keys(s.stopped)).toEqual(["h1"]);
+    expect(s.feed.some((f) => /moving again/.test(f.text))).toBe(false);
+  });
+
   it("expires fog walls after 15 minutes", () => {
     let s = reducer(initialState, {
       type: "event", at: 0,
