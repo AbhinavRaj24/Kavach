@@ -4,7 +4,15 @@
 
 Fog and mist were behind 15,115 road deaths in India in 2024, many of them in chain pileups on North Indian expressways. Kohra Kavach turns the phones already in vehicles into a warning network. The demo runs on the Yamuna Expressway (Greater Noida to Agra).
 
-Built for WeMakeDevs × AWS Winter Hacks, December 2026.
+Built by team Alpha_Beta for WeMakeDevs × AWS Winter Hacks, December 2026.
+
+## Try it live
+
+| App | Link | What to do |
+|---|---|---|
+| Driver app | https://main.d3h00p21i55ll0.amplifyapp.com | Choose **Demo vehicle** and start a drive. Open it on two phones and tap **Brake hard** on the one in front |
+| Simulator | https://simulator.d3h00p21i55ll0.amplifyapp.com | Pick a scene (`?scene=stop`, `?scene=fogwall`, `?scene=crash`) |
+| Dashboard | https://dashboard.d3h00p21i55ll0.amplifyapp.com | Keep it open next to the simulator or phones: the same events appear live |
 
 ## How it fits together
 
@@ -20,6 +28,8 @@ Built for WeMakeDevs × AWS Winter Hacks, December 2026.
                                                   SNS patrol, SES family)
                                     └──────────── patrol & fleet dashboard ──┘
 ```
+
+AWS services: API Gateway (WebSocket and HTTP APIs), Lambda, DynamoDB, EventBridge (bus and Scheduler), Step Functions, SNS, SES, Polly, S3, Location Service, Cognito, Systems Manager Parameter Store and Amplify Hosting, deployed as three SAM stacks in ap-south-1 (Mumbai).
 
 | Folder | What it is |
 |---|---|
@@ -81,7 +91,7 @@ The simulator runs the same traffic twice, one strip above the other: **without 
 | `?scene=fogwall` | A fog wall across the road. The first vehicles brake hard entering it, the ops service marks the wall, and traffic up to 3 km back slows down before reaching it |
 | `?scene=crash` | A car crashes. The phone asks "Are you OK?"; answer from the simulator, or wait 20 s and the patrol is emailed and the phone is told help is on the way |
 
-Each run uses the next free stretch of the expressway, so retakes don't meet hazards left by the previous run. Keep the dashboard open next to it: the same events appear there live. The vehicles are simulated; say so in the video.
+Each run uses the next free stretch of the expressway, so retakes don't meet hazards left by the previous run. Keep the dashboard open next to it: the same events appear there live. The vehicles are simulated.
 
 ## Testing on phones
 
@@ -93,19 +103,14 @@ Detection runs on the phone, from GPS speed (about one fix per second). The raw 
 
 1. **Braking ahead** (soft): speed falls by 4.5 m/s² or more (about 0.46 g) from 50 km/h or more. Vehicles up to 300 m behind are warned. It becomes **strong** when the braking is 6 m/s² or harder, or when a second vehicle brakes hard nearby.
 2. **Vehicle stopped**: from 40 km/h or more to a stop, held for two GPS fixes. Vehicles up to 2 km behind are warned, again at each distance step as they close in. A braking warning is upgraded to this when the vehicle stops.
-3. **Crash**: an impact over 4 g is reported at once. The phone asks "Are you OK?"; with no answer in 20 seconds a Step Functions flow emails the highway patrol and the family contact entered in the app, and the phone says help has been notified.
+3. **Crash**: an impact over 4 g is reported at once. The phone asks "Are you OK?" out loud and on screen, with a 20-second countdown and an **I'm OK** button. With no answer, a Step Functions flow emails the highway patrol and the family contact entered in the app, and the phone says help has been notified.
 
 Stops and braking near toll plazas are ignored. When three or more vehicles slow sharply within 500 m and 2 minutes, the ops service marks a fog wall and traffic up to 3 km back is told to slow to 40 (or 30) km/h.
 
 To test a listener on the bus: `npm run mock:events -- HardStopConfirmed`.
 
-## Working rules
-
-- Contracts in `shared/` change only through Part A.
-- Each part edits only its own folders and works on its own branch.
-- Commit small and often.
-
 ## Credits
 
 - Road geometry and toll plazas: © OpenStreetMap contributors (ODbL), routed with OSRM.
+- Visibility forecast: [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 - AI coding tools used: Claude Code.

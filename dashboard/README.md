@@ -1,4 +1,4 @@
-# Kohra Kavach dashboard (Part B)
+# Kohra Kavach dashboard
 
 Patrol and fleet view of the Yamuna Expressway: live vehicles, fog forecast, fog walls, braking and stopped vehicles, crashes, warning delivery times and a live event feed.
 

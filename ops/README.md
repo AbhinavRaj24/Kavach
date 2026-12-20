@@ -1,10 +1,10 @@
-# kohra-ops (Part B)
+# kohra-ops
 
 SAM stack for Kohra Kavach's ops layer. Deploy from the repo root with `./deploy.sh ops`.
 
 ```
 template.yaml                  the whole stack
-src/contracts.ts               Part B's names for the shared contracts in @kohra/shared
+src/contracts.ts               Names for the shared contracts in @kohra/shared
 src/functions/*/index.ts       Lambda entry points (bundled to dist/ by npm run build)
 src/fogwall/cluster.ts         fog-wall rules (pure, unit-tested)
 src/fogwall/handler.ts         Lambda: SharpSlowdown / HardStopConfirmed -> FogWallDetected
