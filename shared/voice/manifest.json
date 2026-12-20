@@ -1,0 +1,198 @@
+{
+  "hi": {
+    "stopped_1500": {
+      "text": "आगे गाड़ी रुकी है, डेढ़ किलोमीटर। रफ़्तार तीस करें।",
+      "file": "hi/stopped_1500.mp3"
+    },
+    "stopped_1000": {
+      "text": "आगे गाड़ी रुकी है, एक किलोमीटर। रफ़्तार तीस करें।",
+      "file": "hi/stopped_1000.mp3"
+    },
+    "stopped_700": {
+      "text": "आगे गाड़ी रुकी है, सात सौ मीटर। रफ़्तार तीस करें।",
+      "file": "hi/stopped_700.mp3"
+    },
+    "stopped_500": {
+      "text": "आगे गाड़ी रुकी है, पाँच सौ मीटर। रफ़्तार तीस करें।",
+      "file": "hi/stopped_500.mp3"
+    },
+    "stopped_300": {
+      "text": "आगे गाड़ी रुकी है, तीन सौ मीटर। रफ़्तार तीस करें।",
+      "file": "hi/stopped_300.mp3"
+    },
+    "stopped_200": {
+      "text": "आगे गाड़ी रुकी है, दो सौ मीटर। अभी ब्रेक लगाएँ।",
+      "file": "hi/stopped_200.mp3"
+    },
+    "stopped_100": {
+      "text": "आगे गाड़ी रुकी है, सौ मीटर। अभी ब्रेक लगाएँ।",
+      "file": "hi/stopped_100.mp3"
+    },
+    "crash_1000": {
+      "text": "आगे दुर्घटना, एक किलोमीटर। रफ़्तार तीस करें।",
+      "file": "hi/crash_1000.mp3"
+    },
+    "crash_500": {
+      "text": "आगे दुर्घटना, पाँच सौ मीटर। रफ़्तार तीस करें।",
+      "file": "hi/crash_500.mp3"
+    },
+    "crash_200": {
+      "text": "आगे दुर्घटना, दो सौ मीटर। अभी ब्रेक लगाएँ।",
+      "file": "hi/crash_200.mp3"
+    },
+    "fogwall_3000": {
+      "text": "आगे घने कोहरे की दीवार, तीन किलोमीटर। धीरे करें, लो बीम जलाएँ।",
+      "file": "hi/fogwall_3000.mp3"
+    },
+    "fogwall_2000": {
+      "text": "आगे घने कोहरे की दीवार, दो किलोमीटर। धीरे करें, लो बीम जलाएँ।",
+      "file": "hi/fogwall_2000.mp3"
+    },
+    "fogwall_1000": {
+      "text": "आगे घने कोहरे की दीवार, एक किलोमीटर। धीरे करें, लो बीम जलाएँ।",
+      "file": "hi/fogwall_1000.mp3"
+    },
+    "braking_300": {
+      "text": "आगे गाड़ियाँ ब्रेक लगा रही हैं, तीन सौ मीटर। रफ़्तार कम करें।",
+      "file": "hi/braking_300.mp3"
+    },
+    "braking_150": {
+      "text": "आगे गाड़ियाँ ब्रेक लगा रही हैं, डेढ़ सौ मीटर। रफ़्तार कम करें।",
+      "file": "hi/braking_150.mp3"
+    },
+    "braking_strong_300": {
+      "text": "आगे तेज़ ब्रेक, तीन सौ मीटर। अभी धीरे करें।",
+      "file": "hi/braking_strong_300.mp3"
+    },
+    "braking_strong_150": {
+      "text": "आगे तेज़ ब्रेक, डेढ़ सौ मीटर। अभी धीरे करें।",
+      "file": "hi/braking_strong_150.mp3"
+    },
+    "slow_to_40": {
+      "text": "रफ़्तार चालीस करें।",
+      "file": "hi/slow_to_40.mp3"
+    },
+    "slow_to_30": {
+      "text": "रफ़्तार तीस करें।",
+      "file": "hi/slow_to_30.mp3"
+    },
+    "fog_mode_on": {
+      "text": "घने कोहरे का इलाका। फ़ॉग मोड चालू। लो बीम जलाएँ, दूरी बनाए रखें।",
+      "file": "hi/fog_mode_on.mp3"
+    },
+    "fog_mode_off": {
+      "text": "कोहरे का इलाका ख़त्म। फ़ॉग मोड बंद। सावधान रहें।",
+      "file": "hi/fog_mode_off.mp3"
+    },
+    "kavach_on": {
+      "text": "कोहरा कवच चालू है।",
+      "file": "hi/kavach_on.mp3"
+    },
+    "are_you_ok": {
+      "text": "क्या आप ठीक हैं? ठीक हैं तो बटन दबाएँ।",
+      "file": "hi/are_you_ok.mp3"
+    },
+    "help_notified": {
+      "text": "मदद को सूचना दे दी गई है। हो सके तो गाड़ी में ही रहें।",
+      "file": "hi/help_notified.mp3"
+    }
+  },
+  "en": {
+    "stopped_1500": {
+      "text": "Vehicle stopped ahead, one and a half kilometres. Slow to 30.",
+      "file": "en/stopped_1500.mp3"
+    },
+    "stopped_1000": {
+      "text": "Vehicle stopped ahead, 1 kilometre. Slow to 30.",
+      "file": "en/stopped_1000.mp3"
+    },
+    "stopped_700": {
+      "text": "Vehicle stopped ahead, 700 metres. Slow to 30.",
+      "file": "en/stopped_700.mp3"
+    },
+    "stopped_500": {
+      "text": "Vehicle stopped ahead, 500 metres. Slow to 30.",
+      "file": "en/stopped_500.mp3"
+    },
+    "stopped_300": {
+      "text": "Vehicle stopped ahead, 300 metres. Slow to 30.",
+      "file": "en/stopped_300.mp3"
+    },
+    "stopped_200": {
+      "text": "Vehicle stopped ahead, 200 metres. Brake now.",
+      "file": "en/stopped_200.mp3"
+    },
+    "stopped_100": {
+      "text": "Vehicle stopped ahead, 100 metres. Brake now.",
+      "file": "en/stopped_100.mp3"
+    },
+    "crash_1000": {
+      "text": "Crash ahead, 1 kilometre. Slow to 30.",
+      "file": "en/crash_1000.mp3"
+    },
+    "crash_500": {
+      "text": "Crash ahead, 500 metres. Slow to 30.",
+      "file": "en/crash_500.mp3"
+    },
+    "crash_200": {
+      "text": "Crash ahead, 200 metres. Brake now.",
+      "file": "en/crash_200.mp3"
+    },
+    "fogwall_3000": {
+      "text": "Wall of thick fog ahead, 3 kilometres. Slow down, low beam on.",
+      "file": "en/fogwall_3000.mp3"
+    },
+    "fogwall_2000": {
+      "text": "Wall of thick fog ahead, 2 kilometres. Slow down, low beam on.",
+      "file": "en/fogwall_2000.mp3"
+    },
+    "fogwall_1000": {
+      "text": "Wall of thick fog ahead, 1 kilometre. Slow down, low beam on.",
+      "file": "en/fogwall_1000.mp3"
+    },
+    "braking_300": {
+      "text": "Vehicles braking ahead, 300 metres. Ease off.",
+      "file": "en/braking_300.mp3"
+    },
+    "braking_150": {
+      "text": "Vehicles braking ahead, 150 metres. Ease off.",
+      "file": "en/braking_150.mp3"
+    },
+    "braking_strong_300": {
+      "text": "Hard braking ahead, 300 metres. Slow down now.",
+      "file": "en/braking_strong_300.mp3"
+    },
+    "braking_strong_150": {
+      "text": "Hard braking ahead, 150 metres. Slow down now.",
+      "file": "en/braking_strong_150.mp3"
+    },
+    "slow_to_40": {
+      "text": "Slow to 40.",
+      "file": "en/slow_to_40.mp3"
+    },
+    "slow_to_30": {
+      "text": "Slow to 30.",
+      "file": "en/slow_to_30.mp3"
+    },
+    "fog_mode_on": {
+      "text": "Dense fog stretch. Fog mode on. Low beam, keep your distance.",
+      "file": "en/fog_mode_on.mp3"
+    },
+    "fog_mode_off": {
+      "text": "Leaving the fog stretch. Fog mode off. Stay alert.",
+      "file": "en/fog_mode_off.mp3"
+    },
+    "kavach_on": {
+      "text": "Kohra Kavach is on.",
+      "file": "en/kavach_on.mp3"
+    },
+    "are_you_ok": {
+      "text": "Are you OK? Tap the button if you are.",
+      "file": "en/are_you_ok.mp3"
+    },
+    "help_notified": {
+      "text": "Help has been notified. Stay in your vehicle if it is safe.",
+      "file": "en/help_notified.mp3"
+    }
+  }
+}

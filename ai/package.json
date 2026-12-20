@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "node ../scripts/build-lambdas.mjs",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "voice-pack": "tsx scripts/voice-pack.ts",
+    "fog-demo": "bash scripts/fog-demo.sh"
   }
 }
