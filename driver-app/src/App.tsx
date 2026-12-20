@@ -12,7 +12,7 @@
  * stage 1 "braking ahead", stage 2 "vehicle stopped". The accelerometer is used only for crashes.
  */
 import { useEffect, useRef, useState } from "react";
-import { MOCK_WS_URL, type BriefingResponse, type ClientMsg, type Dir, type FogModeMsg, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
+import { MOCK_WS_URL, RULES, type BriefingResponse, type ClientMsg, type Dir, type FogModeMsg, type Lang, type ServerMsg, type WarningMsg } from "@kohra/shared";
 import { corridor, fromChainage, haversineM } from "@kohra/shared/corridor";
 import { CrashDetector, StopDetector } from "@kohra/shared/detect";
 import { step, type SimVehicle } from "@kohra/shared/traffic";
@@ -271,6 +271,8 @@ function Drive({ setup }: { setup: Setup }) {
   /** Fog mode: inside a stretch with dense fog forecast (Part C forecast, switched by core). */
   const [fog, setFog] = useState<FogModeMsg>();
   const [crashId, setCrashId] = useState<string>();
+  /** When "Are you OK?" was asked: the screen counts down to the patrol alert. */
+  const [crashAskedAt, setCrashAskedAt] = useState(0);
   /** Escalated crash: patrol (and family) were emailed because nobody answered "Are you OK?". */
   const [help, setHelp] = useState<{ crashId: string; notified: string[] }>();
   const [note, setNote] = useState("");
@@ -290,6 +292,13 @@ function Drive({ setup }: { setup: Setup }) {
   });
 
   const send = (m: ClientMsg) => ws.current?.readyState === WebSocket.OPEN && ws.current.send(JSON.stringify(m));
+
+  // Tick the "Are you OK?" countdown.
+  useEffect(() => {
+    if (!crashId) return;
+    const t = setInterval(() => force((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, [crashId]);
 
   // Keep the screen on while driving.
   useEffect(() => {
@@ -359,6 +368,7 @@ function Drive({ setup }: { setup: Setup }) {
         else say("fog_mode_off", lang, lang === "hi" ? "कोहरे का इलाका ख़त्म। फ़ॉग मोड बंद। सावधान रहें।" : "Leaving the fog stretch. Fog mode off. Stay alert.");
       } else if (m.type === "crash_check") {
         setCrashId(m.crashId);
+        setCrashAskedAt(Date.now());
         say("are_you_ok", lang, lang === "hi" ? "क्या आप ठीक हैं? ठीक हैं तो बटन दबाएँ।" : "Are you OK? Tap the button if you are.");
       } else if (m.type === "help_notified") {
         setCrashId(undefined);
@@ -420,6 +430,8 @@ function Drive({ setup }: { setup: Setup }) {
   }, []);
 
   const v = sim.current;
+  const crashLeftS = Math.max(0, Math.ceil((crashAskedAt + RULES.crashCheckWaitMs - Date.now()) / 1000));
+  const crashLeftFrac = Math.min(1, Math.max(0, (crashAskedAt + RULES.crashCheckWaitMs - Date.now()) / RULES.crashCheckWaitMs));
   return (
     <main style={{ ...styles.main, background: crashId ? "#5a3a00" : help ? "#3a1d5a" : warning ? colour(warning) : fog ? "#1d3047" : colour() }}>
       <div style={{ opacity: 0.8, fontSize: 20 }}>
@@ -436,7 +448,34 @@ function Drive({ setup }: { setup: Setup }) {
           </div>
         </div>
       )}
-      {warning ? (
+      {crashId ? (
+        <>
+          <div style={{ fontSize: 56, fontWeight: 800, lineHeight: 1.1 }}>{lang === "hi" ? "क्या आप ठीक हैं?" : "Are you OK?"}</div>
+          <div
+            style={{
+              width: 190,
+              height: 190,
+              borderRadius: "50%",
+              background: `conic-gradient(#fff ${crashLeftFrac * 360}deg, rgba(255,255,255,0.18) 0deg)`,
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            <div style={{ width: 164, height: 164, borderRadius: "50%", background: "#5a3a00", display: "grid", placeItems: "center", fontSize: 88, fontWeight: 800 }}>
+              {crashLeftS}
+            </div>
+          </div>
+          <div style={{ fontSize: 22, maxWidth: 380 }}>
+            {crashLeftS > 0
+              ? lang === "hi"
+                ? `${crashLeftS} सेकंड में हाईवे पेट्रोल को सूचना दी जाएगी`
+                : `Alerting the highway patrol in ${crashLeftS} s`
+              : lang === "hi"
+                ? "हाईवे पेट्रोल को सूचना दी जा रही है…"
+                : "Alerting the highway patrol…"}
+          </div>
+        </>
+      ) : warning ? (
         <>
           <div style={{ fontSize: 112, fontWeight: 800, lineHeight: 1 }}>{warning.distanceM} m</div>
           <div style={{ fontSize: 30 }}>{headline(warning)}</div>
